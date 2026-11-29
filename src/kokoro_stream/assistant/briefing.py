@@ -401,11 +401,13 @@ class LineGate:
     duplicate title, the signal to stop the model."""
 
     TITLE_REPEATS_BEFORE_STOP = 2
+    VARIANTS_BEFORE_STOP = 3
 
     def __init__(self) -> None:
         self._partial = ""
         self._seen: set[str] = set()
         self._titles: set[str] = set()
+        self._prefixes: dict[str, int] = {}
         self._title_repeats = 0
         self.repeated = False
 
@@ -437,6 +439,15 @@ class LineGate:
             self._title_repeats += 1
             self.repeated = self._title_repeats >= self.TITLE_REPEATS_BEFORE_STOP
             return ""
+        prefix = prefix_key(line)
+        if prefix is not None:
+            self._prefixes[prefix] = self._prefixes.get(prefix, 0) + 1
+            if self._prefixes[prefix] >= self.VARIANTS_BEFORE_STOP:
+                # A third line opening with the same words: the model is enumerating variants
+                # ("...expected metrics", "...expected shapes", ...). Stop; the final text merges
+                # the variants already written into one line.
+                self.repeated = True
+                return ""
         self._seen.add(key)
         if title is not None:
             self._titles.add(title)
@@ -465,7 +476,7 @@ def group_by_topic(lines: list[str]) -> list[str]:
     """Merge items about the same component under one line, keyed by the topic's first word:
     "Docker Desktop may not be running" and "Docker compose commands may not be recognized" become
     "- Docker: Desktop may not be running; compose commands may not be recognized"."""
-    groups: dict[str, tuple[str, list[str]]] = {}
+    groups: dict[str, tuple[str, list[str], list[str]]] = {}
     order: list[str] = []
     for line in lines:
         parts = _split_topic(line)
@@ -476,18 +487,20 @@ def group_by_topic(lines: list[str]) -> list[str]:
             key = topic.split()[0].lower()
         if key not in groups:
             first = topic.split()[0] if topic else ""
-            groups[key] = (first[:1].upper() + first[1:], [])
+            groups[key] = (first[:1].upper() + first[1:], [], [])
             order.append(key)
-        base, details = groups[key]
+        base, details, originals = groups[key]
         rest = " ".join(topic.split()[1:]) if topic else ""
         text = f"{rest} {detail}".strip() if rest else detail
         if _line_key(text) not in {_line_key(existing) for existing in details}:
             details.append(text)
+            originals.append(line.strip())
     merged: list[str] = []
     for key in order:
-        base, details = groups[key]
-        if not base:
-            merged.extend(f"- {detail}." for detail in details)
+        base, details, originals = groups[key]
+        if not base or len(details) == 1:
+            # A topic with one risk keeps its own sentence; grouping only helps when several share it.
+            merged.extend(original if original.startswith("-") else f"- {original}" for original in originals)
         else:
             merged.append(f"- {base}: {DETAIL_SEPARATOR.join(details)}.")
     return merged
@@ -573,13 +586,89 @@ def finalize_section_text(text: str, key: str | None = None) -> str:
     if not content:
         return NOT_COVERED
     cleaned = [line for line in kept if not line or not NOTHING_HERE.search(line)]
+    # Empty titles ("- Platform Engineering:") and bare bullets ("- -") say nothing; drop them.
+    cleaned = [line for line in cleaned if not EMPTY_TITLE.match(line) and (not line or any(c.isalnum() for c in line))]
+    # Variants of one sentence become one line ("...expected metrics, shapes and ranges.").
+    cleaned = merge_variants(cleaned)
     items = [line for line in cleaned if line.lstrip().startswith(("-", "•", "*"))]
     only_items = items and len(items) == len([line for line in cleaned if line])
     if key in GROUPED_SECTIONS and only_items:
-        return "\n".join(group_by_topic(items))
-    if key in NAMED_SECTIONS and only_items:
-        return "\n".join(merge_named_items(items)) or NOT_COVERED
-    return "\n".join(unique_titles(cleaned)).strip()
+        cleaned = group_by_topic(items)
+    elif key in NAMED_SECTIONS and only_items:
+        cleaned = merge_named_items(items)
+    result = "\n".join(unique_titles(cleaned)).strip()
+    return result or NOT_COVERED
+
+
+# A bulleted item that is only a title ("- Platform Engineering:"). An unbulleted "Local:" is a
+# heading over the items below it and stays.
+EMPTY_TITLE = re.compile(r"^\s*[-•*]\s*[^:]{1,80}:\s*$")
+PREFIX_WORDS = 6  # lines sharing their first words are variants of one sentence
+
+
+def _words(line: str) -> list[str]:
+    return line.strip().lstrip("-•* ").strip().rstrip(".").split()
+
+
+def prefix_key(line: str, size: int = PREFIX_WORDS) -> str | None:
+    words = _words(line)
+    if len(words) <= size:
+        return None
+    return " ".join(re.sub(r"[^\w-]", "", word.lower()) for word in words[:size])
+
+
+def merge_variants(lines: list[str]) -> list[str]:
+    """Tightest first: lines sharing 8 opening words merge before 7 and then 6, so
+    "...validated against expected metrics" and "...expected shapes" become one list."""
+    for size in (8, 7, 6):
+        lines = _merge_variants(lines, size)
+    return lines
+
+
+def _merge_variants(lines: list[str], size: int) -> list[str]:
+    """Lines that differ only after the same opening words become one line:
+    "The model outputs are correctly validated against expected metrics / shapes / ranges" ->
+    "- The model outputs are correctly validated against expected metrics, shapes and ranges."
+    The merged line takes the place of the first variant."""
+    groups: dict[str, list[int]] = {}
+    for index, line in enumerate(lines):
+        key = prefix_key(line, size)
+        if key is not None:
+            groups.setdefault(key, []).append(index)
+    replace: dict[int, str | None] = {}
+    for indexes in groups.values():
+        if len(indexes) < 2:
+            continue
+        variants = [_words(lines[i]) for i in indexes]
+        common = 0
+        while all(len(v) > common for v in variants) and len({v[common].lower() for v in variants}) == 1:
+            common += 1
+        tails: list[str] = []
+        for v in variants:
+            tail = " ".join(v[common:])
+            if tail and tail.lower() not in {t.lower() for t in tails}:
+                tails.append(tail)
+        head = " ".join(variants[0][:common])
+        if not tails:
+            merged = head
+        elif len(tails) == 1:
+            merged = f"{head} {tails[0]}"
+        else:
+            merged = f"{head} {', '.join(tails[:-1])} and {tails[-1]}"
+        replace[indexes[0]] = f"- {merged}."
+        for i in indexes[1:]:
+            replace[i] = None
+    return [replace.get(i, line) for i, line in enumerate(lines) if replace.get(i, line) is not None]
+
+
+def is_hollow(text: str) -> bool:
+    """True when model text had lines but nothing survives cleanup except repeats and empty titles,
+    i.e. the model looped rather than the document lacking the topic."""
+    lines = [line for line in text.splitlines() if _line_key(line)]
+    return bool(lines) and not any(
+        not EMPTY_TITLE.match(line) and not NOTHING_HERE.search(line) and "not covered" not in line.lower()
+        for line in lines
+    )
 
 
 def title_key(line: str) -> str | None:
@@ -624,11 +713,22 @@ def prose_sentences(text: str) -> list[str]:
         if in_fence or not line or line.startswith(("#", "|")):
             continue
         letters = sum(char.isalpha() or char == " " for char in line)
-        if letters / max(1, len(line)) < 0.7:
+        if letters / max(1, len(line)) < 0.7 or PDF_TABLE_ROW.search(line) or SPACED_CAPS.search(line):
             continue
         kept.append(line.lstrip("-*•+ ").strip())
     joined = " ".join(kept)
-    return [sentence.strip() for sentence in SENTENCE_SPLIT.split(joined) if len(sentence.strip()) > 25]
+    return [
+        sentence.strip()
+        for sentence in SENTENCE_SPLIT.split(joined)
+        if 25 < len(sentence.strip()) <= MAX_QUOTED_SENTENCE and not PDF_TABLE_ROW.search(sentence)
+    ]
+
+
+# Text extracted from PDF tables keeps cells apart with runs of spaces ("MED  MED  Program  ...");
+# headings set in spaced capitals come out as "P A R T N I N E". Neither reads as a sentence.
+PDF_TABLE_ROW = re.compile(r"\S {2,}\S.*\S {2,}\S")
+SPACED_CAPS = re.compile(r"\b(?:[A-Z] ){4,}[A-Z]\b")
+MAX_QUOTED_SENTENCE = 320
 
 
 def extractive_section(section: Section, text: str, index: Any, headings: list[str]) -> str:
@@ -755,11 +855,27 @@ class BriefingWriter:
         meta = self.store.meta(project_id)
         cached = None if refresh else self.store.load(project_id, "briefing")
         if isinstance(cached, dict) and isinstance(cached.get("sections"), dict):
-            yield from self._replay(cached)
+            yield from self._replay(cached, project_id, meta)
             return
         yield from self._generate(project_id, meta)
 
-    def _replay(self, cached: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    def _section_text(self, section: Section, raw: str, project_id: str | None, meta: dict[str, Any]) -> str:
+        """The cleaned section, or the document's own passages when the model's text was hollow
+        (only repeats or empty titles), so a looping model never shows as "Not covered"."""
+        final = finalize_section_text(raw, section.key)
+        if final != NOT_COVERED or not project_id or not raw.strip() or not is_hollow(raw):
+            return final
+        try:
+            fallback = extractive_section(
+                section, self.store.text(project_id), self.store.index(project_id), meta.get("headings") or []
+            )
+        except Exception:
+            logger.exception("could not quote the document for section %s", section.key)
+            return final
+        cleaned = finalize_section_text(fallback, section.key)
+        return cleaned if cleaned != NOT_COVERED else final
+
+    def _replay(self, cached: dict[str, Any], project_id: str | None = None, meta: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
         started = time.perf_counter()
         first_token_ms = None
         timings: dict[str, float] = {}
@@ -767,7 +883,7 @@ class BriefingWriter:
         for section in SECTIONS:
             section_started = time.perf_counter()
             # Cleaned again on replay, so briefings stored before a cleanup fix read correctly.
-            text = finalize_section_text(cached["sections"].get(section.key) or "", section.key)
+            text = self._section_text(section, cached["sections"].get(section.key) or "", project_id, meta or {})
             yield {"type": "section", "key": section.key, "title": section.title}
             for piece in word_chunks(text, 80):
                 if first_token_ms is None:
@@ -908,6 +1024,16 @@ class BriefingWriter:
                             first_token_ms = elapsed()
                         yield {"type": "token", "key": section.key, "text": piece}
                 final = finalize_section_text(produced, section.key)
+                if final == NOT_COVERED and produced.strip() and is_hollow(produced):
+                    # The model wrote only repeats or empty titles ("Platform Engineering:" over and
+                    # over): nothing usable, but that is the model failing, not the document lacking
+                    # the topic. Quote the document's most relevant passages instead.
+                    if index is None:
+                        index = self.store.index(project_id)
+                    fallback = finalize_section_text(extractive_section(section, text, index, headings), section.key)
+                    if fallback != NOT_COVERED:
+                        logger.warning("section %s had no usable model text; quoting the document", section.key)
+                        final = fallback
                 if not produced.strip():
                     if first_token_ms is None:
                         first_token_ms = elapsed()

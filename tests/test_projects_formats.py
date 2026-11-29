@@ -96,7 +96,7 @@ def test_risks_are_grouped_under_one_topic_and_glossary_terms_appear_once():
         "- The FastAPI REST API may not be running.",
     ])
     assert finalize_section_text(risks, "risks").splitlines() == [
-        "- Docker: Desktop may not be running.",
+        "- Docker Desktop may not be running.",
         "- FastAPI: may not be installed; REST API may not be running.",
         "- Dashboard: may not be accessible; values may not update.",
     ]
@@ -117,7 +117,7 @@ def test_cut_off_duplicates_and_nothing_here_lines_are_dropped():
     purpose = "- The project is not for production use; it is for a development environment.\n- The project is not for production use; it is for"
     assert finalize_section_text(purpose, "purpose") == "- The project is not for production use; it is for a development environment."
     risks = "- Docker Desktop not running.\n- FastAPI backend not running.\n- Open or undecided questions not listed in the document."
-    assert finalize_section_text(risks, "risks").splitlines() == ["- Docker: Desktop not running.", "- FastAPI: backend not running."]
+    assert finalize_section_text(risks, "risks").splitlines() == ["- Docker Desktop not running.", "- FastAPI backend not running."]
 
 
 def test_tech_stack_and_data_list_each_name_once():
@@ -169,3 +169,24 @@ def test_stream_never_shows_a_title_twice():
     assert not gate.repeated  # one slip is allowed
     gate.push("- MQTT: again\n")
     assert gate.repeated  # the second repeated title stops the model
+
+
+def test_variants_of_one_sentence_become_one_line():
+    from kokoro_stream.assistant.briefing import LineGate, finalize_section_text
+
+    lines = ["- The model outputs are correctly validated against expected " + word + "." for word in ("metrics", "shapes", "ranges", "means")]
+    text = "\n".join(["- Not covered in the document.", "- Bit-error rate (BER) is transformed using log10.", *lines, "- -"])
+    assert finalize_section_text(text, "risks").splitlines() == [
+        "- Bit-error rate (BER) is transformed using log10.",
+        "- The model outputs are correctly validated against expected metrics, shapes, ranges and means.",
+    ]
+    gate = LineGate()
+    shown = gate.push("\n".join(lines) + "\n")
+    assert shown.count("\n") == 2 and gate.repeated  # the third variant stops the model
+
+
+def test_empty_titles_go_but_headings_stay():
+    from kokoro_stream.assistant.briefing import NOT_COVERED, finalize_section_text
+
+    assert finalize_section_text("- Ownership:\n- Platform Engineering:\n- Platform Engineering:", "workflow") == NOT_COVERED
+    assert finalize_section_text("Local:\n- make up", "setup") == "Local:\n- make up"
