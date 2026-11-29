@@ -28,9 +28,10 @@ kokoro-gpu = ["onnxruntime-gpu[cuda,cudnn]>=1.21", "misaki[en]>=0.9", "phonemize
 s3 = ["boto3>=1.34"]
 assistant = ["anthropic>=2.14"]
 pdf = ["pypdf>=4.0"]
+word = ["python-docx>=1.1"]
 serve = ["gunicorn>=22.0"]
 play = ["sounddevice>=0.4"]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "pypdf>=4.0", "python-docx>=1.1"]
 
 [project.scripts]
 kokoro-client = "kokoro_stream.client:main"

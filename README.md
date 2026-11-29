@@ -289,7 +289,7 @@ Speech input uses the browser's Web Speech API, which is only available in some 
 
 ### Project briefings
 
-A trainee pastes or uploads a project document (`.md`, `.markdown`, `.txt`, `.rst`, plus `.pdf` when `pypdf` is installed and `.docx` when `python-docx` is installed). The app streams a ten-part briefing, draws an architecture diagram of the system the document describes, and answers spoken follow-up questions searched over that document only. With the default local model the document never leaves the machine (`local: true` in the responses).
+A trainee pastes or uploads a project document: `.md`, `.markdown`, `.txt` or `.rst`, a PDF, or a Word `.docx` file. PDF and Word need `pip install -e ".[pdf,word]"`; without them the upload answers 415 with that hint. Word headings, bullet lists and tables are kept. PDFs carry no heading markup, so lines set in a font at least 15% larger than the body text become headings (up to three levels), and a title that wraps onto a second line is rejoined. A PDF with a single font size falls back to plain text. Scanned PDFs (images without a text layer) and the old binary `.doc` format are not supported; save the file as `.docx` or as a PDF with selectable text. The app streams a ten-part briefing, draws an architecture diagram of the system the document describes, and answers spoken follow-up questions searched over that document only. With the default local model the document never leaves the machine (`local: true` in the responses).
 
 | Endpoint | What it does |
 | --- | --- |

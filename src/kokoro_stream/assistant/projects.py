@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ from kokoro_stream.assistant.config import AssistantSettings
 from kokoro_stream.assistant.documents import Passage, split_document
 from kokoro_stream.assistant.retrieval import build_index
 
+logger = logging.getLogger(__name__)
 
 PROJECT_ID = re.compile(r"^[0-9a-f]{12}$")
 TEXT_UPLOADS = frozenset({".md", ".markdown", ".txt", ".rst"})
@@ -101,11 +103,83 @@ def _docx_text(data: bytes) -> str:
     return "\n\n".join(lines)
 
 
+PDF_HEADING_RATIO = 1.15
+PDF_HEADING_MAX_CHARS = 120
+
+
+def _pdf_lines(reader: Any) -> list[tuple[str, float]]:
+    """Every text line with the largest font size used on it. PDFs carry no heading markup, but
+    headings are set in a larger font than the body, which pypdf reports per text run."""
+    lines: list[tuple[str, float]] = []
+    for page in reader.pages:
+        parts: list[str] = []
+        size = 0.0
+
+        def finish() -> None:
+            nonlocal parts, size
+            text = " ".join("".join(parts).split())
+            if text:
+                lines.append((text, size))
+            parts, size = [], 0.0
+
+        def visit(text: str, cm: Any, tm: Any, font_dict: Any, font_size: Any) -> None:
+            nonlocal size
+            scale = abs(float(tm[3])) if tm and tm[3] else 1.0
+            outer = abs(float(cm[3])) if cm and cm[3] else 1.0
+            effective = float(font_size or 0) * scale * outer
+            for index, piece in enumerate(text.split("\n")):
+                if index:
+                    finish()
+                if piece.strip():
+                    parts.append(piece)
+                    size = max(size, effective)
+
+        page.extract_text(visitor_text=visit)
+        finish()
+    return lines
+
+
+def _pdf_markdown(lines: list[tuple[str, float]]) -> str | None:
+    """Turn sized lines into Markdown with # headings, or None when no heading sizes stand out."""
+    weights: dict[float, int] = {}
+    for text, size in lines:
+        weights[round(size, 1)] = weights.get(round(size, 1), 0) + len(text)
+    if not weights:
+        return None
+    body = max(weights, key=weights.get)
+    heading_sizes = sorted(
+        {round(size, 1) for text, size in lines if size >= body * PDF_HEADING_RATIO and len(text) <= PDF_HEADING_MAX_CHARS},
+        reverse=True,
+    )[:3]
+    if not heading_sizes:
+        return None
+    level_of = {size: index + 1 for index, size in enumerate(heading_sizes)}
+    blocks: list[str] = []
+    previous_level = 0
+    for text, size in lines:
+        level = level_of.get(round(size, 1), 0) if len(text) <= PDF_HEADING_MAX_CHARS else 0
+        if level and level == previous_level and blocks:
+            blocks[-1] += " " + text  # a heading that wrapped onto a second line
+        elif level:
+            blocks.append(f"{'#' * level} {text}")
+        elif previous_level or not blocks:
+            blocks.append(text)
+        else:
+            blocks[-1] += "\n" + text
+        previous_level = level
+    return "\n\n".join(blocks)
+
+
 def _pdf_text(data: bytes) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
-    return "\n\n".join(page.extract_text() or "" for page in reader.pages)
+    try:
+        structured = _pdf_markdown(_pdf_lines(reader))
+    except Exception:
+        logger.warning("could not read font sizes from the PDF; using plain text", exc_info=True)
+        structured = None
+    return structured or "\n\n".join(page.extract_text() or "" for page in reader.pages)
 
 
 def extract_upload(filename: str, data: bytes) -> str:
