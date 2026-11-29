@@ -170,6 +170,26 @@ def _pdf_markdown(lines: list[tuple[str, float]]) -> str | None:
     return "\n\n".join(blocks)
 
 
+WORDS_PER_PAGE = 500
+
+
+def estimate_pages(words: int) -> int:
+    """About 500 words to a printed page, for documents that don't record their pages."""
+    return max(1, -(-words // WORDS_PER_PAGE))
+
+
+def upload_page_count(filename: str, data: bytes) -> int | None:
+    """The real page count of an uploaded PDF, or None for formats that don't store one."""
+    if not filename.lower().endswith(".pdf") or not pdf_supported():
+        return None
+    try:
+        from pypdf import PdfReader
+
+        return len(PdfReader(io.BytesIO(data)).pages)
+    except Exception:
+        return None
+
+
 def _pdf_text(data: bytes) -> str:
     from pypdf import PdfReader
 
@@ -314,7 +334,9 @@ class ProjectStore:
         except ProjectError:
             return False
 
-    def create(self, text: str, title: str | None = None) -> dict[str, Any]:
+    def create(self, text: str, title: str | None = None, pages: int | None = None) -> dict[str, Any]:
+        """`pages` is the real page count when the upload has one (PDF); otherwise it is
+        estimated from the word count."""
         text = normalize_text(text)
         if not text:
             raise ProjectError("the document is empty", 400)
@@ -329,6 +351,7 @@ class ProjectStore:
             "words": words,
             "passages": len(passages),
             "headings": headings,
+            "pages": pages if pages and pages > 0 else estimate_pages(words),
             "reading_minutes": max(1, round(words / WORDS_PER_MINUTE)),
             "created_at": round(time.time(), 3),
         }

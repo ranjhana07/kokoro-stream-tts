@@ -304,7 +304,7 @@ class OllamaGenerator:
             "stream": True,
             # Keep the model loaded between questions; reloading costs seconds.
             "keep_alive": self.keep_alive,
-            "options": {**self._options(), "num_predict": self.max_tokens, "temperature": 0.2},
+            "options": {**self._options(), "num_predict": self.max_tokens, "temperature": 0.2, "repeat_penalty": 1.15, "repeat_last_n": 256},
         }
         try:
             response = self._session.post(

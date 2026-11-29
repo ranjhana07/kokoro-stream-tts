@@ -61,3 +61,51 @@ def test_old_word_files_are_rejected_clearly():
     with pytest.raises(ProjectError) as raised:
         extract_upload("legacy.doc", b"\xd0\xcf\x11\xe0")
     assert ".doc" in str(raised.value)
+
+
+def test_page_counts_are_estimated_without_a_pdf():
+    from kokoro_stream.assistant.projects import estimate_pages, upload_page_count
+
+    assert estimate_pages(0) == 1 and estimate_pages(500) == 1 and estimate_pages(501) == 2 and estimate_pages(1571) == 4
+    assert upload_page_count("notes.docx", b"anything") is None
+    assert upload_page_count("broken.pdf", b"not a pdf") is None
+
+
+def test_repeating_lines_are_detected_and_removed():
+    from kokoro_stream.assistant.briefing import NOT_COVERED, finalize_section_text, is_looping
+
+    loop = "- Python: services\n" + "- Docker: Not covered in the document.\n" * 3
+    assert is_looping(loop)
+    assert not is_looping("- Python: services\n- Docker: containers")
+    assert is_looping("- Python: services\n- Docker: containers\n- Python: services")  # once is enough
+    assert finalize_section_text(loop + "- Docker: Not covered in the document.") == "- Python: services"
+    assert finalize_section_text("- Docker: Not covered in the document.\n" * 40) == NOT_COVERED
+    assert finalize_section_text("") == NOT_COVERED
+    assert finalize_section_text("First paragraph.\n\nSecond paragraph.") == "First paragraph.\n\nSecond paragraph."
+
+
+def test_risks_are_grouped_under_one_topic_and_glossary_terms_appear_once():
+    from kokoro_stream.assistant.briefing import LineGate, finalize_section_text
+
+    risks = "\n".join([
+        "- Docker Desktop may not be running.",
+        "- FastAPI may not be installed.",
+        "- The FastAPI REST API may not be running.",
+        "- The dashboard may not be accessible.",
+        "- The dashboard values may not update.",
+        "- The FastAPI REST API may not be running.",
+    ])
+    assert finalize_section_text(risks, "risks").splitlines() == [
+        "- Docker: Desktop may not be running.",
+        "- FastAPI: may not be installed; REST API may not be running.",
+        "- Dashboard: may not be accessible; values may not update.",
+    ]
+    glossary = "- Docker: An open platform.\n- Docker: An open platform for apps.\n- MQTT: A messaging protocol."
+    assert finalize_section_text(glossary, "glossary").splitlines() == ["- Docker: An open platform.", "- MQTT: A messaging protocol."]
+    # Architecture items that share a first word stay separate components.
+    architecture = "- Order API: takes orders.\n- Order State Tracker: records state."
+    assert finalize_section_text(architecture, "architecture") == architecture
+
+    gate = LineGate()
+    shown = gate.push("- a\n- b\n- a\n") + gate.finish()
+    assert shown == "- a\n- b\n" and gate.repeated

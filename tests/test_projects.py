@@ -310,7 +310,10 @@ def test_long_documents_use_map_reduce(tmp_path):
     assert metrics["map_reduce"] is True and metrics["map_parts"] >= 2
     map_calls = [user for system, user in llm.calls if system == MAP_SYSTEM]
     assert len(map_calls) == metrics["map_parts"]
-    assert any(event["type"] == "notice" and "parts" in event["message"] for event in events)
+    # One message only, naming the page count; no per-part progress messages.
+    notices = [event["message"] for event in events if event["type"] == "notice"]
+    words = len(long_doc.split())
+    assert notices == [f"This is a {-(-words // 500)}-page document, so the briefing takes a moment."]
     # The summary streams first, from the document's first part; the map runs after it, and the
     # other sections get the notes plus verbatim excerpts picked for each section.
     systems = [system for system, _ in llm.calls]
@@ -323,7 +326,8 @@ def test_long_documents_use_map_reduce(tmp_path):
     assert with_excerpts and all("\n[Part " in user for user in with_excerpts)
     assert all(len(user) < budget + 1500 for user in section_calls)
     order = [event["type"] for event in events]
-    assert order.index("notice") > order.index("section_done") and metrics["notes_chars"] > 0
+    # The one message comes first, before any section, so the wait is explained up front.
+    assert order.index("notice") < order.index("section") and metrics["notes_chars"] > 0
     assert all(len(chunk) <= budget for chunk in split_for_map(long_doc, budget))
 
     short = create(client)["project_id"]

@@ -105,6 +105,9 @@ def parse_json(text: str) -> Any:
     raise InvalidJSON(f"the model did not return valid JSON ({len(text)} characters)")
 
 
+REPETITION_OPTIONS = {"repeat_penalty": 1.15, "repeat_last_n": 256}
+
+
 class OllamaChat:
     name = "ollama"
     local = True
@@ -132,6 +135,10 @@ class OllamaChat:
         }
         if schema is not None:
             payload["format"] = schema
+        else:
+            # Free text only: discourages the small model's habit of repeating one line. JSON
+            # repeats keys like "id" legitimately, so structured output is left alone.
+            payload["options"].update(REPETITION_OPTIONS)
         try:
             response = self._session.post(f"{self.url}/api/chat", json=payload, stream=True, timeout=(3, self.timeout))
         except requests.RequestException as error:

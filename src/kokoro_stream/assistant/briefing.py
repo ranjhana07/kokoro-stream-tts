@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator
 from kokoro_stream.assistant.documents import split_document
 from kokoro_stream.assistant.generators import LLMUnavailable
 from kokoro_stream.assistant.llm import ChatLLM
-from kokoro_stream.assistant.projects import ProjectStore
+from kokoro_stream.assistant.projects import ProjectStore, estimate_pages
 from kokoro_stream.assistant.retrieval import tokenize
 
 logger = logging.getLogger(__name__)
@@ -127,7 +127,8 @@ SECTIONS: tuple[Section, ...] = (
         "risks",
         "Risks and open questions",
         "List the known risks, limitations, technical debt, incidents and open or undecided questions "
-        "the document mentions.",
+        "the document mentions. Put everything about one component or topic on one line in the form "
+        "\"- <component or topic>: <the risks for it>\".",
         True,
         SECTION_MAX_TOKENS,
         "risk limitation debt issue incident open question known problem undecided todo",
@@ -159,6 +160,7 @@ commands. Do not add general advice that the document does not support.
 - If the document has nothing relevant for the requested section, write exactly: Not covered in the document.
 - Write plain text only: no markdown, no headings, no bold, no numbered lists, no code blocks.
 - For list sections write one item per line, every line starting with "- ".
+- Mention each point once. Never repeat a line, and stop when you have nothing new to add.
 - Write only the section text. Do not repeat the section title and do not add an introduction or \
 closing remarks."""
 
@@ -361,13 +363,154 @@ class LineCleaner:
         return ""
 
 
-def finalize_section_text(text: str) -> str:
-    text = text.strip()
-    if not text:
+REPEAT_LIMIT = 1  # once is enough: a second copy of a line means the model is looping
+# Sections whose items are merged under one topic per component ("- FastAPI: a; b; c").
+# Only risks: architecture items such as "Order API" and "Order State Tracker" share a first word
+# but are different components.
+GROUPED_SECTIONS = frozenset({"risks"})
+TOPIC_VERB = re.compile(r"\s+(?:may|might|can|could|cannot|is|are|was|were|does|do|has|have|will|needs?|requires?)\s", re.I)
+TOPIC_ARTICLE = re.compile(r"^(?:the|a|an)\s+", re.I)
+DETAIL_SEPARATOR = "; "
+
+
+def _line_key(line: str) -> str:
+    return " ".join(line.strip().lstrip("-•* ").lower().split())
+
+
+def is_looping(text: str) -> bool:
+    """True once any line appears more than REPEAT_LIMIT times. Small local models sometimes
+    repeat one line until the token limit ("- Docker: Not covered in the document." dozens of
+    times); the stream is stopped as soon as that starts."""
+    counts: dict[str, int] = {}
+    for line in text.splitlines():
+        key = _line_key(line)
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] > REPEAT_LIMIT:
+                return True
+    return False
+
+
+class LineGate:
+    """Passes streamed text through one complete line at a time and drops any line already sent,
+    so a list never shows the same item twice. `repeated` turns true at the first duplicate, the
+    signal to stop the model."""
+
+    def __init__(self) -> None:
+        self._partial = ""
+        self._seen: set[str] = set()
+        self.repeated = False
+
+    def push(self, text: str) -> str:
+        if not text:
+            return ""
+        self._partial += text
+        out: list[str] = []
+        while "\n" in self._partial:
+            line, self._partial = self._partial.split("\n", 1)
+            out.append(self._admit(line, "\n"))
+        return "".join(out)
+
+    def finish(self) -> str:
+        line, self._partial = self._partial, ""
+        return self._admit(line, "") if line.strip() else ""
+
+    def _admit(self, line: str, ending: str) -> str:
+        key = _line_key(line)
+        if not key:
+            return ending
+        if key in self._seen:
+            self.repeated = True
+            return ""
+        self._seen.add(key)
+        return line + ending
+
+
+def _split_topic(item: str) -> tuple[str, str] | None:
+    """("FastAPI", "REST API may not be running") for "- The FastAPI REST API may not be running."
+    or for "- FastAPI REST API: may not be running"; None when no topic can be told apart."""
+    body = item.strip().lstrip("-•* ").strip()
+    if ":" in body[:70]:
+        topic, detail = body.split(":", 1)
+    else:
+        match = TOPIC_VERB.search(body)
+        if not match or len(body[: match.start()].split()) > 5:
+            return None
+        topic, detail = body[: match.start()], body[match.start():]
+    topic = TOPIC_ARTICLE.sub("", topic.strip())
+    detail = detail.strip().rstrip(".")
+    if not topic or not detail:
+        return None
+    return topic, detail
+
+
+def group_by_topic(lines: list[str]) -> list[str]:
+    """Merge items about the same component under one line, keyed by the topic's first word:
+    "Docker Desktop may not be running" and "Docker compose commands may not be recognized" become
+    "- Docker: Desktop may not be running; compose commands may not be recognized"."""
+    groups: dict[str, tuple[str, list[str]]] = {}
+    order: list[str] = []
+    for line in lines:
+        parts = _split_topic(line)
+        if parts is None:
+            key, topic, detail = f"\0{len(order)}", "", line.strip().lstrip("-•* ").strip().rstrip(".")
+        else:
+            topic, detail = parts
+            key = topic.split()[0].lower()
+        if key not in groups:
+            first = topic.split()[0] if topic else ""
+            groups[key] = (first[:1].upper() + first[1:], [])
+            order.append(key)
+        base, details = groups[key]
+        rest = " ".join(topic.split()[1:]) if topic else ""
+        text = f"{rest} {detail}".strip() if rest else detail
+        if _line_key(text) not in {_line_key(existing) for existing in details}:
+            details.append(text)
+    merged: list[str] = []
+    for key in order:
+        base, details = groups[key]
+        if not base:
+            merged.extend(f"- {detail}." for detail in details)
+        else:
+            merged.append(f"- {base}: {DETAIL_SEPARATOR.join(details)}.")
+    return merged
+
+
+def finalize_section_text(text: str, key: str | None = None) -> str:
+    """The stored section: duplicate lines removed, and "X: not covered" items dropped when the
+    section has real content. A section with nothing but such lines becomes NOT_COVERED. Items in
+    grouped sections are merged under one topic each; glossary terms appear once."""
+    kept: list[str] = []
+    seen: set[str] = set()
+    for line in text.strip().splitlines():
+        line_key = _line_key(line)
+        if not line_key:
+            if kept and kept[-1]:
+                kept.append("")
+            continue
+        if line_key in seen:
+            continue
+        seen.add(line_key)
+        kept.append(line.rstrip())
+    content = [line for line in kept if line and "not covered in the document" not in line.lower()]
+    if not content:
         return NOT_COVERED
-    if "not covered in the document" in text.lower() and len(text) < 160:
-        return NOT_COVERED
-    return text
+    cleaned = [line for line in kept if not line or "not covered in the document" not in line.lower()]
+    items = [line for line in cleaned if line.lstrip().startswith(("-", "•", "*"))]
+    if key in GROUPED_SECTIONS and items and len(items) == len([line for line in cleaned if line]):
+        return "\n".join(group_by_topic(items))
+    if key == "glossary":
+        terms: set[str] = set()
+        unique: list[str] = []
+        for line in cleaned:
+            term = line.lstrip("-•* ").split(":", 1)[0].strip().lower() if ":" in line else None
+            if term and term in terms:
+                continue
+            if term:
+                terms.add(term)
+            unique.append(line)
+        cleaned = unique
+    return "\n".join(cleaned).strip()
 
 
 # --------------------------------------------------------------------------- extractive fallback
@@ -528,7 +671,8 @@ class BriefingWriter:
         yield self._start_event(cached.get("llm", "extractive"), cached.get("model", "extractive"))
         for section in SECTIONS:
             section_started = time.perf_counter()
-            text = cached["sections"].get(section.key) or NOT_COVERED
+            # Cleaned again on replay, so briefings stored before a cleanup fix read correctly.
+            text = finalize_section_text(cached["sections"].get(section.key) or "", section.key)
             yield {"type": "section", "key": section.key, "title": section.title}
             for piece in word_chunks(text, 80):
                 if first_token_ms is None:
@@ -585,14 +729,19 @@ class BriefingWriter:
         try:
             if llm is None:
                 yield {"type": "notice", "message": "No language model is configured, so this briefing quotes the document directly."}
+            elif map_reduce:
+                pages = meta.get("pages") or estimate_pages(meta.get("words") or len(text.split()))
+                yield {"type": "notice", "message": long_document_message(pages)}
             for section in SECTIONS:
                 if map_reduce and llm is not None and notes is None and section.key != "summary":
                     # The summary has streamed from the document's first part; now condense the
                     # whole document for the other sections.
                     try:
-                        notes, map_stats = yield from _run_with_notices(
-                            lambda report: condense(llm, title, text, budget, self.map_concurrency, cancel, report),
-                            [],
+                        # Progress per part is logged, not shown: the page already said once
+                        # that a long document takes a moment, and the section list shows
+                        # which part of the briefing is being written.
+                        notes, map_stats = condense(
+                            llm, title, text, budget, self.map_concurrency, cancel, lambda message: logger.info("%s", message)
                         )
                         self.store.save(project_id, "notes", {"key": f"{llm.name}:{llm.model}:{budget}", "notes": notes})
                         if map_stats.get("truncated"):
@@ -614,13 +763,28 @@ class BriefingWriter:
                         else:
                             source = focused_source(notes, index, section, budget)
                             user = section_prompt(title, source, section, NOTES_AND_EXCERPTS)
-                        for delta in llm.stream(BRIEFING_SYSTEM, user, max_tokens=section.max_tokens, cancel=cancel):
+                        stream = llm.stream(BRIEFING_SYSTEM, user, max_tokens=section.max_tokens, cancel=cancel)
+                        gate = LineGate() if section.is_list else None
+                        for delta in stream:
                             piece = cleaner.push(delta)
+                            if gate is not None:
+                                piece = gate.push(piece)
                             if piece:
                                 if first_token_ms is None:
                                     first_token_ms = elapsed()
                                 yield {"type": "token", "key": section.key, "text": piece}
+                            looping = gate.repeated if gate is not None else ("\n" in delta and is_looping(cleaner.text))
+                            if looping:
+                                # Stop the model: closing the stream ends the request, so Ollama
+                                # stops generating. Repeats never reach the page or the stored text.
+                                logger.warning("section %s started repeating itself; stopped it", section.key)
+                                close = getattr(stream, "close", None)
+                                if close:
+                                    close()
+                                break
                         tail = cleaner.finish()
+                        if gate is not None:
+                            tail = gate.push(tail) + gate.finish()
                         if tail:
                             yield {"type": "token", "key": section.key, "text": tail}
                         produced = cleaner.text
@@ -648,7 +812,7 @@ class BriefingWriter:
                         if first_token_ms is None:
                             first_token_ms = elapsed()
                         yield {"type": "token", "key": section.key, "text": piece}
-                final = finalize_section_text(produced)
+                final = finalize_section_text(produced, section.key)
                 if not produced.strip():
                     if first_token_ms is None:
                         first_token_ms = elapsed()
@@ -689,31 +853,6 @@ class BriefingWriter:
         yield {"type": "done"}
 
 
-def _run_with_notices(work: Callable[[Callable[[str], None]], Any], notices: list[str]) -> Iterator[dict[str, Any]]:
-    """Run blocking work in a thread and yield its progress messages as notice events while it runs.
-    Returns the work's result (use with `yield from`)."""
-    import queue
-
-    messages: queue.Queue[Any] = queue.Queue()
-    outcome: dict[str, Any] = {}
-    finished = object()
-
-    def target() -> None:
-        try:
-            outcome["value"] = work(messages.put)
-        except BaseException as error:  # handed to the caller below
-            outcome["error"] = error
-        finally:
-            messages.put(finished)
-
-    worker = threading.Thread(target=target, name="briefing-condense", daemon=True)
-    worker.start()
-    while True:
-        item = messages.get()
-        if item is finished:
-            break
-        notices.append(item)
-        yield {"type": "notice", "message": item}
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]
+def long_document_message(pages: int) -> str:
+    """The one message shown while a long document is condensed before the briefing."""
+    return f"This is a {pages}-page document, so the briefing takes a moment."

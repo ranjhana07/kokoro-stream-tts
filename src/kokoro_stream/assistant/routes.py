@@ -23,7 +23,13 @@ from kokoro_stream.assistant.generators import AnswerGenerator, LLMUnavailable, 
 from kokoro_stream.assistant.llm import ChatLLM, OllamaChat, chat_llm_for
 from kokoro_stream.assistant.metrics import AssistantMetrics
 from kokoro_stream.assistant.pipeline import AssistantPipeline
-from kokoro_stream.assistant.projects import ProjectError, ProjectStore, extract_upload, supported_upload_suffixes
+from kokoro_stream.assistant.projects import (
+    ProjectError,
+    ProjectStore,
+    extract_upload,
+    supported_upload_suffixes,
+    upload_page_count,
+)
 from kokoro_stream.assistant.retrieval import KnowledgeBase
 from kokoro_stream.service.limits import ReleasingIterator, StreamLimiter
 from kokoro_stream.service.metrics import Metrics
@@ -259,7 +265,7 @@ def register_assistant(
     # ----------------------------------------------------------------------- project briefings
 
     def summary(meta: dict[str, Any]) -> dict[str, Any]:
-        keys = ("project_id", "title", "chars", "words", "passages", "headings", "reading_minutes", "created_at")
+        keys = ("project_id", "title", "chars", "words", "passages", "headings", "pages", "reading_minutes", "created_at")
         return {**{key: meta.get(key) for key in keys}, **llm_info()}
 
     def read_refresh() -> bool:
@@ -281,11 +287,13 @@ def register_assistant(
         if request.content_length is not None and request.content_length > MAX_UPLOAD_BYTES:
             raise too_large("the upload")
         upload = request.files.get("file") if request.files else None
+        pages = None
         if upload is not None:
             data = upload.read(MAX_UPLOAD_BYTES + 1)
             if len(data) > MAX_UPLOAD_BYTES:
                 raise too_large("the file")
             text = extract_upload(upload.filename or "", data)
+            pages = upload_page_count(upload.filename or "", data)
             title = request.form.get("title")
         else:
             body = request.get_json(silent=True)
@@ -304,7 +312,7 @@ def register_assistant(
             )
         if not text.strip():
             raise ProjectError("the document is empty", 400)
-        meta = projects.store.create(text, title)
+        meta = projects.store.create(text, title, pages=pages)
         return jsonify(summary(meta)), 201
 
     @blueprint.get("/v1/projects")

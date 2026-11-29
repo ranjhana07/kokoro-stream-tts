@@ -586,3 +586,8 @@ body[data-tab="diagram"] .quick-ask {
 @media print {
   .quick-ask { display: none !important; }
 }
+
+/* Risks grouped per topic: the topic in bold, its points as sub-bullets. */
+ul.grouped > li { margin-bottom: 10px; }
+ul.grouped > li > ul { margin: 4px 0 0; padding-left: 20px; }
+ul.grouped > li > ul > li { margin-bottom: 2px; }
