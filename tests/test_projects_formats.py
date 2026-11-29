@@ -109,3 +109,12 @@ def test_risks_are_grouped_under_one_topic_and_glossary_terms_appear_once():
     gate = LineGate()
     shown = gate.push("- a\n- b\n- a\n") + gate.finish()
     assert shown == "- a\n- b\n" and gate.repeated
+
+
+def test_cut_off_duplicates_and_nothing_here_lines_are_dropped():
+    from kokoro_stream.assistant.briefing import finalize_section_text
+
+    purpose = "- The project is not for production use; it is for a development environment.\n- The project is not for production use; it is for"
+    assert finalize_section_text(purpose, "purpose") == "- The project is not for production use; it is for a development environment."
+    risks = "- Docker Desktop not running.\n- FastAPI backend not running.\n- Open or undecided questions not listed in the document."
+    assert finalize_section_text(risks, "risks").splitlines() == ["- Docker: Desktop not running.", "- FastAPI: backend not running."]

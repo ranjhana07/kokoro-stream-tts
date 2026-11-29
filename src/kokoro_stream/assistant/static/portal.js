@@ -591,6 +591,9 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
       });
       state.project.briefing = Object.fromEntries(state.sections.map((s) => [s.key, s.text || null]));
       announce("The project briefing is ready.");
+      // Start drawing the architecture now, while the trainee reads: by the time they open the
+      // Architecture tab it is usually ready, and that tab waits on this same request.
+      if (project === state.project && !project.diagram) requestDiagram(project).catch(() => {});
     } catch (error) {
       if (error.name === "AbortError") return;
       addBriefNotice(`The connection dropped while writing the briefing: ${error.message}. Use Regenerate to try again.`, "error");
@@ -764,6 +767,28 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     $("diagram-tools").hidden = Boolean(html);
   }
 
+  // One diagram request per project at a time, shared by the background prefetch (started when the
+  // briefing finishes) and the Architecture tab. Resolves to {status, body, message}.
+  function requestDiagram(project, refresh = false) {
+    if (!refresh && project.diagramRequest) return project.diagramRequest;
+    const request = api(`/v1/projects/${encodeURIComponent(project.project_id)}/diagram`, {
+      method: "POST",
+      body: JSON.stringify(refresh ? { refresh: true } : {}),
+    }).then(async (response) => {
+      if (response.ok) {
+        const body = await response.json();
+        project.diagram = body;
+        return { status: response.status, body, message: "" };
+      }
+      return { status: response.status, body: null, message: await errorText(response, "") };
+    });
+    project.diagramRequest = request;
+    // A failed request is forgotten, so the tab's Retry starts a fresh one.
+    const forget = () => { if (project.diagramRequest === request) project.diagramRequest = null; };
+    request.then((result) => { if (!result.body) forget(); }, forget);
+    return request;
+  }
+
   async function loadDiagram(refresh = false) {
     const project = state.project;
     if (!project || state.diagramLoading) return;
@@ -777,13 +802,11 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
       if (el) el.textContent = `${((performance.now() - started) / 1000).toFixed(0)} s`;
     }, 1000);
     try {
-      const response = await api(`/v1/projects/${encodeURIComponent(project.project_id)}/diagram`, {
-        method: "POST",
-        body: JSON.stringify(refresh ? { refresh: true } : {}),
-      });
+      const result = await requestDiagram(project, refresh);
       if (project !== state.project) return;
-      if (!response.ok) {
-        const message = await errorText(response, "");
+      if (!result.body) {
+        const { message } = result;
+        const response = { status: result.status };
         if (response.status === 503) {
           const text = message || "Drawing a diagram needs a language model.";
           const hint = ollamaHint(text);
@@ -797,9 +820,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
         }
         return;
       }
-      const diagram = await response.json();
-      project.diagram = diagram;
-      showDiagram(diagram);
+      showDiagram(result.body);
     } catch (error) {
       diagramState(`<div class="diagram-error"><h3>Connection problem</h3><p>${escapeHtml(error.message)}</p><button type="button" class="btn" data-action="retry-diagram">Try again</button></div>`);
     } finally {

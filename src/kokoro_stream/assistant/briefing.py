@@ -368,9 +368,11 @@ REPEAT_LIMIT = 1  # once is enough: a second copy of a line means the model is l
 # Only risks: architecture items such as "Order API" and "Order State Tracker" share a first word
 # but are different components.
 GROUPED_SECTIONS = frozenset({"risks"})
-TOPIC_VERB = re.compile(r"\s+(?:may|might|can|could|cannot|is|are|was|were|does|do|has|have|will|needs?|requires?)\s", re.I)
+TOPIC_VERB = re.compile(r"\s+(?:may|might|can|could|cannot|is|are|was|were|does|do|has|have|will|needs?|requires?|not|fails?)\s", re.I)
 TOPIC_ARTICLE = re.compile(r"^(?:the|a|an)\s+", re.I)
 DETAIL_SEPARATOR = "; "
+# The model's ways of saying "nothing here" inside a list item.
+NOTHING_HERE = re.compile(r"not (?:covered|listed|mentioned|specified|provided|described|stated) in the document", re.I)
 
 
 def _line_key(line: str) -> str:
@@ -488,14 +490,14 @@ def finalize_section_text(text: str, key: str | None = None) -> str:
             if kept and kept[-1]:
                 kept.append("")
             continue
-        if line_key in seen:
-            continue
+        if line_key in seen or any(other.startswith(line_key) for other in seen):
+            continue  # a repeat, or a cut-off start of a line already kept
         seen.add(line_key)
         kept.append(line.rstrip())
-    content = [line for line in kept if line and "not covered in the document" not in line.lower()]
+    content = [line for line in kept if line and not NOTHING_HERE.search(line)]
     if not content:
         return NOT_COVERED
-    cleaned = [line for line in kept if not line or "not covered in the document" not in line.lower()]
+    cleaned = [line for line in kept if not line or not NOTHING_HERE.search(line)]
     items = [line for line in cleaned if line.lstrip().startswith(("-", "•", "*"))]
     if key in GROUPED_SECTIONS and items and len(items) == len([line for line in cleaned if line]):
         return "\n".join(group_by_topic(items))
