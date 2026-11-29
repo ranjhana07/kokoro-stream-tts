@@ -105,3 +105,26 @@
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px max(12px, env(safe-area-inset-left, 0px)); }
   .chat { max-height: none; min-height: 60vh; }
 }
+
+/* Sources: which document the chat answers from. */
+.source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.source-bar label { font-weight: 600; }
+.source-bar select {
+  font: inherit;
+  max-width: min(420px, 100%);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+.source-bar .hint { color: var(--muted); }
+.source-bar .link { margin-left: auto; }

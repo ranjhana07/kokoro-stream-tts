@@ -29,9 +29,17 @@
 
   <main class="layout">
     <section class="chat" aria-label="Conversation">
+      <div class="source-bar">
+        <label for="source">Sources</label>
+        <select id="source" aria-describedby="source-hint">
+          <option value="">This app's own docs</option>
+        </select>
+        <span class="hint" id="source-hint">Answers come only from the source you pick.</span>
+        <a class="link" href="/#/analyze">+ Add a project</a>
+      </div>
       <div class="messages" id="messages">
         <div class="empty" id="empty">
-          <h2>New to the project?</h2>
+          <h2 id="empty-title">New to the project?</h2>
           <p>Try one of these, or ask your own question. Press the microphone to ask out loud.</p>
           <div class="suggestions" id="suggestions">
             <button type="button">How do I run the service locally?</button>

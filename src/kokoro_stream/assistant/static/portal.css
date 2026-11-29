@@ -388,8 +388,10 @@
 }
 .diagram-host {
   position: relative;
-  height: min(68vh, 620px);
-  min-height: 380px;
+  /* Left-to-right diagrams use the screen's height minus the page header, toolbar and question
+     bar; top-to-bottom ones get their full height from diagram.js and the page scrolls. */
+  height: calc(100vh - 420px);
+  min-height: 480px;
   background-color: var(--canvas);
   background-image:
     linear-gradient(var(--grid-line) 1px, transparent 1px),

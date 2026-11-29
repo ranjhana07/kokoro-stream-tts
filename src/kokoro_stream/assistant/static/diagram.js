@@ -18,6 +18,11 @@
   const PAD = 48;
   const GROUP_PAD = 14;
   const GROUP_LABEL = 22;
+  // Top-to-bottom layout, used when left-to-right would be much wider than the screen (a long
+  // chain of components): ranks become rows, so the diagram uses the height and stays readable.
+  const RANK_GAP_V = 70; // vertical room between rows, enough for an edge label
+  const READABLE_SCALE = 0.75; // smallest zoom on first view; text stays legible
+  const GAP_ACROSS_V = 44; // horizontal room between nodes in one row
 
   const KINDS = {
     user: { family: "people", label: "User" },
@@ -59,7 +64,7 @@
   // ------------------------------------------------------------------------
   // Layout
   // ------------------------------------------------------------------------
-  function layout(data) {
+  function layout(data, { vertical = false } = {}) {
     const nodes = new Map();
     (data.nodes || []).forEach((n, index) => {
       if (!n || n.id === undefined || nodes.has(String(n.id))) return;
@@ -235,11 +240,13 @@
     index();
 
     // 5. Vertical placement: average of a top-down and a bottom-up packing toward the neighbours.
+    // "Across" is the axis along one rank: vertical in left-to-right, horizontal in top-to-bottom.
+    const across = (n) => (vertical ? n.w : n.h);
     const separation = (a, b) => {
       const na = all.get(a), nb = all.get(b);
-      if (na.dummy || nb.dummy) return (na.h + nb.h) / 2 + DUMMY_GAP;
-      const extra = na.group !== nb.group ? GROUP_GAP + (nb.group ? GROUP_LABEL : 0) : 0;
-      return (na.h + nb.h) / 2 + GAP_Y + extra;
+      if (na.dummy || nb.dummy) return (across(na) + across(nb)) / 2 + DUMMY_GAP;
+      const extra = na.group !== nb.group ? GROUP_GAP + (nb.group && !vertical ? GROUP_LABEL : 0) : 0;
+      return (across(na) + across(nb)) / 2 + (vertical ? GAP_ACROSS_V : GAP_Y) + extra;
     };
     const cy = new Map();
     for (const layer of layers) {
@@ -270,33 +277,45 @@
     }
 
     // Coordinates.
-    let minY = Infinity;
-    for (const n of all.values()) minY = Math.min(minY, cy.get(n.id) - n.h / 2);
-    const top = PAD + (groups.length ? GROUP_LABEL + GROUP_PAD : 0);
+    let minAcross = Infinity;
+    for (const n of all.values()) minAcross = Math.min(minAcross, cy.get(n.id) - across(n) / 2);
+    const groupRoom = groups.length ? GROUP_LABEL + GROUP_PAD : 0;
     for (const n of all.values()) {
-      const colX = PAD + n.rank * (NODE_W + GAP_X);
-      n.x = n.dummy ? colX + NODE_W / 2 : colX;
-      n.y = cy.get(n.id) - n.h / 2 - minY + top;
-      n.cx = n.dummy ? n.x : n.x + n.w / 2;
-      n.cy = n.y + n.h / 2;
+      if (vertical) {
+        const rowY = PAD + groupRoom + n.rank * (NODE_H + RANK_GAP_V);
+        n.y = n.dummy ? rowY + NODE_H / 2 : rowY;
+        n.x = cy.get(n.id) - n.w / 2 - minAcross + PAD + (groups.length ? GROUP_PAD : 0);
+        n.cx = n.dummy ? n.x : n.x + n.w / 2;
+        n.cy = n.dummy ? n.y : n.y + n.h / 2;
+      } else {
+        const colX = PAD + n.rank * (NODE_W + GAP_X);
+        n.x = n.dummy ? colX + NODE_W / 2 : colX;
+        n.y = cy.get(n.id) - n.h / 2 - minAcross + PAD + groupRoom;
+        n.cx = n.dummy ? n.x : n.x + n.w / 2;
+        n.cy = n.y + n.h / 2;
+      }
     }
 
-    // 6. Ports: spread several edges along a node side, ordered by where they go.
+    // 6. Ports: spread several edges along a node side, ordered by where they go. Left-to-right
+    //    uses the right and left sides (spread in y); top-to-bottom the bottom and top (in x).
     const outPorts = new Map(), inPorts = new Map();
     for (const e of edges) {
       const first = all.get(e.chain[1]);
       const last = all.get(e.chain[e.chain.length - 2]);
       if (!outPorts.has(e.a)) outPorts.set(e.a, []);
       if (!inPorts.has(e.b)) inPorts.set(e.b, []);
-      outPorts.get(e.a).push({ e, y: first.cy });
-      inPorts.get(e.b).push({ e, y: last.cy });
+      outPorts.get(e.a).push({ e, y: vertical ? first.cx : first.cy });
+      inPorts.get(e.b).push({ e, y: vertical ? last.cx : last.cy });
     }
     const spread = (map, field) => {
       for (const [id, list] of map) {
         const n = nodes.get(id);
         list.sort((p, q) => p.y - q.y);
-        const step = Math.min(12, (n.h - 18) / Math.max(1, list.length - 1));
-        list.forEach((p, i) => { p.e[field] = n.cy + (i - (list.length - 1) / 2) * step; });
+        const step = vertical
+          ? Math.min(22, (n.w - 40) / Math.max(1, list.length - 1))
+          : Math.min(12, (n.h - 18) / Math.max(1, list.length - 1));
+        const centre = vertical ? n.cx : n.cy;
+        list.forEach((p, i) => { p.e[field] = centre + (i - (list.length - 1) / 2) * step; });
       }
     };
     spread(outPorts, "outY");
@@ -306,6 +325,11 @@
     for (const e of edges) {
       const points = e.chain.map((id, i) => {
         const n = all.get(id);
+        if (vertical) {
+          if (i === 0) return { x: e.outY, y: n.y + n.h };
+          if (i === e.chain.length - 1) return { x: e.inY, y: n.y };
+          return { x: n.cx, y: n.cy };
+        }
         if (i === 0) return { x: n.x + n.w, y: e.outY };
         if (i === e.chain.length - 1) return { x: n.x, y: e.inY };
         return { x: n.cx, y: n.cy };
@@ -314,10 +338,27 @@
       let d = `M${e.points[0].x.toFixed(1)},${e.points[0].y.toFixed(1)}`;
       for (let i = 1; i < e.points.length; i++) {
         const p = e.points[i - 1], q = e.points[i];
-        const mx = (p.x + q.x) / 2;
-        d += ` C${mx.toFixed(1)},${p.y.toFixed(1)} ${mx.toFixed(1)},${q.y.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}`;
+        if (vertical) {
+          const my = (p.y + q.y) / 2;
+          d += ` C${p.x.toFixed(1)},${my.toFixed(1)} ${q.x.toFixed(1)},${my.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}`;
+        } else {
+          const mx = (p.x + q.x) / 2;
+          d += ` C${mx.toFixed(1)},${p.y.toFixed(1)} ${mx.toFixed(1)},${q.y.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}`;
+        }
       }
       e.d = d;
+      if (vertical) {
+        // Label halfway down the gap below the source, on the curve there.
+        const p = e.points[0], q = e.points[1];
+        const dir = q.y >= p.y ? 1 : -1;
+        e.labelY = p.y + dir * Math.min(RANK_GAP_V / 2, Math.abs(q.y - p.y) / 2);
+        const f = Math.min(1, Math.abs(e.labelY - p.y) / Math.max(1, Math.abs(q.y - p.y)));
+        let t = f;
+        for (let i = 0; i < 6; i++) t -= (1.5 * t - 1.5 * t * t + t * t * t - f) / (1.5 - 3 * t + 3 * t * t);
+        t = Math.min(1, Math.max(0, t));
+        e.labelX = p.x + (q.x - p.x) * (3 * t * t - 2 * t * t * t);
+        continue;
+      }
       // Label in the middle of the lane next to the original source (right of it, or left of it for
       // a return edge), at the curve's height there. The next point may be a dummy inside the next
       // column, so the lane centre is not simply the segment midpoint.
@@ -338,7 +379,10 @@
     for (let i = 0; i < labelled.length; i++) {
       for (let j = 0; j < i; j++) {
         const a = labelled[j], b = labelled[i];
-        if (Math.abs(a.labelX - b.labelX) < 120 && Math.abs(a.labelY - b.labelY) < 16) b.labelY = a.labelY + 16;
+        if (Math.abs(a.labelX - b.labelX) < 120 && Math.abs(a.labelY - b.labelY) < 16) {
+          if (vertical) b.labelX = a.labelX + 120;
+          else b.labelY = a.labelY + 16;
+        }
       }
     }
 
@@ -381,8 +425,11 @@
       minX = Math.min(minX, b.x);
       minTop = Math.min(minTop, b.y);
     }
-    for (const e of edges) height = Math.max(height, e.labelY + 10, ...e.points.map((p) => p.y));
-    return { nodes: realNodes, edges, groups, width: width + PAD, height: height + PAD, crossings: bestCrossings };
+    for (const e of edges) {
+      height = Math.max(height, e.labelY + 10, ...e.points.map((p) => p.y));
+      width = Math.max(width, e.label ? e.labelX + 70 : 0, ...e.points.map((p) => p.x));
+    }
+    return { nodes: realNodes, edges, groups, width: width + PAD, height: height + PAD, crossings: bestCrossings, vertical };
   }
 
   // ------------------------------------------------------------------------
@@ -488,8 +535,29 @@
 
   // Mounts an interactive diagram into `host`. Returns a controller.
   // inset(): width in px covered on the right by a floating panel while a node is selected.
+  // Both directions are laid out and the one that shows larger in this box wins: a long chain of
+  // components goes top to bottom instead of shrinking to a thin, unreadable strip.
+  // Width only: a top-to-bottom diagram gets the height it needs (the page scrolls), so the
+  // question is whether left-to-right would have to shrink below a readable size to fit across.
+  function chooseLayout(data, host) {
+    const w = host.getBoundingClientRect().width || host.parentElement?.getBoundingClientRect().width || 900;
+    const across = layout(data);
+    const down = layout(data, { vertical: true });
+    const acrossScale = Math.min(w / across.width, 1);
+    const downScale = Math.min(w / down.width, 1);
+    return acrossScale < READABLE_SCALE && downScale > acrossScale * 1.15 ? down : across;
+  }
+
   function mount(host, data, { onSelect, inset } = {}) {
-    const model = layout(data);
+    const model = chooseLayout(data, host);
+    host.dataset.direction = model.vertical ? "down" : "across";
+    if (model.vertical) {
+      // A top-to-bottom diagram gets the height it needs to show at full size; the page scrolls,
+      // like reading a document, instead of everything shrinking to fit one screen.
+      host.style.height = `${Math.round(Math.min(Math.max(model.height + 24, 480), 2600))}px`;
+    } else {
+      host.style.height = "";
+    }
     host.innerHTML = "";
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "diagram-svg");
@@ -549,16 +617,17 @@
       apply();
     }
 
-    // `readable` keeps text legible on first view: a big diagram opens at its left edge at 55%
-    // instead of shrinking to fit; the Fit button always shows the whole thing.
+    // `readable` keeps text legible on first view: a big diagram opens at its start at 75%
+    // (top for top-to-bottom, left for left-to-right) instead of shrinking to fit; drag or scroll
+    // to see the rest. The Fit button always shows the whole thing.
     function fit(readable = false) {
       const rect = host.getBoundingClientRect();
       const w = rect.width || 800, h = rect.height || 500;
       k = Math.max(Math.min(w / model.width, h / model.height, 1.25), 0.15);
-      if (readable && k < 0.55) {
-        k = 0.55;
-        tx = 0;
-        ty = Math.max(0, (h - model.height * k) / 2);
+      if (readable && k < READABLE_SCALE) {
+        k = READABLE_SCALE;
+        tx = model.vertical ? Math.max(0, (w - model.width * k) / 2) : 0;
+        ty = model.vertical ? 0 : Math.max(0, (h - model.height * k) / 2);
       } else {
         tx = (w - model.width * k) / 2;
         ty = (h - model.height * k) / 2;
@@ -605,6 +674,9 @@
     svg.addEventListener("pointerup", endDrag);
     svg.addEventListener("pointercancel", () => { drag = null; svg.classList.remove("panning"); });
     svg.addEventListener("wheel", (event) => {
+      // A tall top-to-bottom diagram is read by scrolling the page, so the wheel scrolls; hold
+      // Ctrl to zoom. Left-to-right diagrams fit the screen and zoom with the plain wheel.
+      if (model.vertical && !event.ctrlKey) return;
       event.preventDefault();
       const rect = svg.getBoundingClientRect();
       zoomAt(Math.exp(-event.deltaY * 0.0015), event.clientX - rect.left, event.clientY - rect.top);

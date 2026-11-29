@@ -22,6 +22,12 @@
     total: "Answer complete",
   };
 
+  // Sources: this app's docs, or any project analyzed in the portal. The choice is kept per
+  // browser and can be linked with /chat?project=<id>.
+  const SOURCE_KEY = "chat-source";
+  let source = new URLSearchParams(location.search).get("project") ?? localStorage.getItem(SOURCE_KEY) ?? "";
+  let sourceTitle = "";
+
   const chat = new window.OA.ChatSession(
     {
       messages: $("messages"), empty: $("empty"), form: $("composer"), question: $("question"),
@@ -29,7 +35,7 @@
       speak: $("speak"), clear: $("clear"),
     },
     {
-      endpoint: "/v1/assistant/ask",
+      endpoint: () => (source ? `/v1/projects/${encodeURIComponent(source)}/ask` : "/v1/assistant/ask"),
       onMetrics: (metrics, clientFirstAudio) => renderWaterfall(metrics, clientFirstAudio),
       onTurnEnd: () => loadStats(),
     }
@@ -174,6 +180,60 @@
     }
   });
 
+  const APP_SUGGESTIONS = [
+    "How do I run the service locally?",
+    "How does streaming keep the first audio fast?",
+    "How do the async jobs work?",
+    "What do the benchmarks show?",
+  ];
+  const PROJECT_SUGGESTIONS = [
+    "What does this project do, in two sentences?",
+    "How do I get it running?",
+    "What are the main components?",
+    "What are the biggest risks?",
+  ];
+
+  // Point the chat at the chosen source: a new conversation, since earlier answers came from
+  // another document, and a placeholder and suggestions that say what is being asked about.
+  function applySource(startOver) {
+    if (source) localStorage.setItem(SOURCE_KEY, source);
+    else localStorage.removeItem(SOURCE_KEY);
+    const question = $("question");
+    question.placeholder = source ? `Ask about ${sourceTitle}…` : "Ask about the project…";
+    question.dataset.firstPlaceholder = question.placeholder;
+    $("empty-title").textContent = source ? `Ask about ${sourceTitle}` : "New to the project?";
+    const suggestions = source ? PROJECT_SUGGESTIONS : APP_SUGGESTIONS;
+    $("suggestions").innerHTML = suggestions.map((text) => `<button type="button">${escapeHtml(text)}</button>`).join("");
+    if (startOver) chat.reset();
+  }
+
+  async function loadSources() {
+    const select = $("source");
+    let projects = [];
+    try {
+      const response = await api("/v1/projects");
+      if (response.ok) projects = (await response.json()).projects || [];
+    } catch (_) {
+      // The app's own docs stay available.
+    }
+    select.innerHTML = `<option value="">This app's own docs</option>${projects
+      .map((p) => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.title)}</option>`)
+      .join("")}`;
+    const chosen = projects.find((p) => p.project_id === source);
+    if (!chosen) source = "";
+    sourceTitle = chosen ? chosen.title : "";
+    select.value = source;
+    applySource(false);
+  }
+
+  $("source").addEventListener("change", (event) => {
+    source = event.target.value;
+    sourceTitle = source ? event.target.selectedOptions[0].textContent : "";
+    applySource(true);
+    $("question").focus();
+  });
+
+  loadSources();
   loadConfig().then(() => {
     loadStats();
     // Links like /chat?q=How+do+I+deploy%3F open the chat with that question asked, which is handy

@@ -828,7 +828,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     $("diagram-legend").querySelectorAll("li").forEach((li, i) => { li.dataset.family = window.OADiagram.KINDS[kinds[i]].family; });
     const by = diagram.llm === "extractive" || diagram.source === "heuristic" ? "found by keyword rules" : `drawn by ${escapeHtml(diagram.model || diagram.llm || "the model")}`;
     $("diagram-meta").innerHTML = `${model.nodes.length} components · ${model.edges.length} connections · ${by}${diagram.ms != null ? ` in ${formatSeconds(diagram.ms)}` : ""}${diagram.source ? ` · source: ${escapeHtml(diagram.source)}` : ""}
-      <br><span class="diagram-hint">Click a component for details. Drag to pan; scroll or use the buttons to zoom.</span>`;
+      <br><span class="diagram-hint">Click a component for details. Drag to pan; ${$("diagram-host").dataset.direction === "down" ? "Ctrl+scroll" : "scroll"} or use the buttons to zoom.</span>`;
     const warnings = diagram.warnings || [];
     $("diagram-warnings").hidden = !warnings.length;
     $("diagram-warnings").innerHTML = warnings.length
