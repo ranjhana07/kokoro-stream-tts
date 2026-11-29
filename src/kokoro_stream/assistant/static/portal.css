@@ -549,3 +549,40 @@
   .diagram-host { height: 640px; background: #fff; }
   .project-body { padding: 0; }
 }
+
+/* Always-open question bar on the Briefing and Architecture tabs. */
+.quick-ask {
+  position: sticky;
+  bottom: 16px;
+  z-index: 5;
+  display: none;
+  gap: 8px;
+  margin: 24px auto 8px;
+  max-width: 760px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+body[data-tab="briefing"] .quick-ask,
+body[data-tab="diagram"] .quick-ask {
+  display: flex;
+}
+.quick-ask input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+}
+.quick-ask input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media print {
+  .quick-ask { display: none !important; }
+}

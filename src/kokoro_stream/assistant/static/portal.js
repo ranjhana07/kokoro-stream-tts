@@ -1087,6 +1087,19 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     if (button) projectChat.ask(button.textContent);
   });
 
+  // The question bar under the briefing and the diagram: ask, then show the answer streaming and
+  // speaking in the Ask tab, where the box stays open for follow-ups.
+  $("quick-ask").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = $("quick-ask-input");
+    const question = input.value.trim();
+    if (!question || !state.project) return;
+    input.value = "";
+    history.replaceState(null, "", `#/project/${encodeURIComponent(state.project.project_id)}/ask`);
+    showTab("ask");
+    projectChat.ask(question);
+  });
+
   // Old links to the chat (/?q=...) moved to /chat.
   const preset = new URLSearchParams(location.search).get("q");
   if (preset) {

@@ -225,6 +225,13 @@
             </form>
           </div>
         </section>
+
+        <!-- Always open while reading the briefing or the diagram: ask about anything on screen. -->
+        <form class="quick-ask" id="quick-ask" autocomplete="off">
+          <label for="quick-ask-input" class="visually-hidden">Ask about this project</label>
+          <input id="quick-ask-input" type="text" maxlength="2000" placeholder="Ask about anything in this briefing — the answer is spoken as it's written">
+          <button type="submit" class="send">Ask</button>
+        </form>
       </div>
     </div>
   </main>

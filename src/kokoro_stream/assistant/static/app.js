@@ -332,6 +332,8 @@
     reset() {
       this.stopEverything();
       this.history = [];
+      const box = this.els.question;
+      if (box.dataset.firstPlaceholder) box.placeholder = box.dataset.firstPlaceholder;
       this.kept = [];
       this.els.messages.querySelectorAll(".msg").forEach((node) => node.remove());
       if (this.els.empty) this.els.empty.hidden = false;
@@ -620,6 +622,15 @@
         if (text) {
           this.history.push({ role: "user", content: question }, { role: "assistant", content: text });
           this.history = this.history.slice(-6);
+          // Keep the box open and ready for a follow-up about this answer. The history above
+          // goes with the next question, and the server searches with it too.
+          const box = this.els.question;
+          box.dataset.firstPlaceholder ??= box.placeholder;
+          box.placeholder = "Ask a follow-up about this answer…";
+          const active = document.activeElement;
+          if (!active || active === document.body || active === this.els.send || this.els.form.contains(active)) {
+            box.focus({ preventScroll: true });
+          }
         }
       }
     }
@@ -635,15 +646,35 @@
         mic.setAttribute("aria-pressed", String(on));
         mic.title = on ? "Listening… click to stop" : "Ask out loud";
       };
+      // Send what was heard exactly once: when the user clicks stop, or when the browser ends
+      // listening by itself after a pause.
+      let sent = false;
+      const send = () => {
+        if (sent) return;
+        sent = true;
+        const heard = this.els.question.value.trim();
+        if (heard) this.ask(heard);
+      };
       mic.addEventListener("click", () => {
         if (recognition) {
-          recognition.stop();
+          // Stop listening and answer immediately. Waiting for the recognizer's own end event
+          // costs up to a second, and words it hasn't marked final yet (the end of the
+          // sentence) would be dropped. abort() returns at once; the text box already holds
+          // everything heard, final and interim.
+          const current = recognition;
+          recognition = null;
+          setListening(false);
+          current.onend = null;
+          current.abort();
+          send();
           return;
         }
         player.unlock();
+        if (this.busy) this.controller?.abort();
         recognition = new Recognition();
         recognition.lang = navigator.language || "en-US";
         recognition.interimResults = true;
+        sent = false;
         let finalText = "";
         recognition.onresult = (event) => {
           let interim = "";
@@ -658,9 +689,13 @@
         recognition.onend = () => {
           setListening(false);
           recognition = null;
-          if (finalText.trim()) this.ask(finalText);
+          send();
         };
-        recognition.onerror = () => setListening(false);
+        recognition.onerror = () => {
+          setListening(false);
+          recognition = null;
+        };
+        this.els.question.value = "";
         setListening(true);
         recognition.start();
       });

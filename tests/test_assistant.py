@@ -538,3 +538,18 @@ def test_bench_reads_events_and_summarizes():
     failed = TurnSample(1, "q", 429, error="busy")
     summary = summarize([sample, failed])
     assert summary["ok"] == 1 and summary["errors"] == 1 and summary["llm"] == ["claude"]
+
+
+def test_follow_up_questions_search_with_the_previous_turn(knowledge, synthesizer):
+    from kokoro_stream.assistant.pipeline import retrieval_query
+
+    history = [
+        {"role": "user", "content": "Who owns billing?"},
+        {"role": "assistant", "content": "The payments team owns billing and invoices."},
+    ]
+    query = retrieval_query("What channel do they use?", history)
+    assert query.startswith("What channel do they use? What channel do they use?")
+    assert "billing" in query and "payments team" in query
+    assert retrieval_query("Who owns billing?") == "Who owns billing?"
+    # With the previous turn added, the FAQ passage about billing is the top hit.
+    assert knowledge.search(query, 1)[0].passage.source.endswith("faq.md")

@@ -30,6 +30,18 @@ logger = logging.getLogger(__name__)
 _LLM_DONE = object()
 _SPEECH_DONE = object()
 SNIPPET_CHARS = 280
+FOLLOW_UP_ANSWER_CHARS = 400
+
+
+def retrieval_query(question: str, history: Sequence[dict[str, str]] = ()) -> str:
+    """What to search for. A follow-up such as "how does it retry?" has no useful words of its
+    own, so the previous question and the start of the previous answer are added. The new question
+    is repeated so its own words still weigh most."""
+    if not history:
+        return question
+    last_user = next((turn["content"] for turn in reversed(history) if turn["role"] == "user"), "")
+    last_answer = next((turn["content"] for turn in reversed(history) if turn["role"] == "assistant"), "")
+    return " ".join(part for part in (question, question, last_user, last_answer[:FOLLOW_UP_ANSWER_CHARS]) if part)
 
 
 def _snippet(text: str) -> str:
@@ -70,7 +82,9 @@ class AssistantPipeline:
 
         turn_id = uuid.uuid4().hex[:12]
         sample_rate = self.synthesizer.engine.sample_rate
-        hits = (knowledge if knowledge is not None else self.knowledge).search(question, self.settings.top_k)
+        hits = (knowledge if knowledge is not None else self.knowledge).search(
+            retrieval_query(question, history), self.settings.top_k
+        )
         record: dict[str, Any] = {
             "turn_id": turn_id,
             "question": question[:200],
