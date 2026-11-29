@@ -161,6 +161,7 @@ commands. Do not add general advice that the document does not support.
 - Write plain text only: no markdown, no headings, no bold, no numbered lists, no code blocks.
 - For list sections write one item per line, every line starting with "- ".
 - Mention each point once. Never repeat a line, and stop when you have nothing new to add.
+- Use each name or title only once per section: put everything about it on that one line.
 - Write only the section text. Do not repeat the section title and do not add an introduction or \
 closing remarks."""
 
@@ -395,12 +396,17 @@ def is_looping(text: str) -> bool:
 
 class LineGate:
     """Passes streamed text through one complete line at a time and drops any line already sent,
-    so a list never shows the same item twice. `repeated` turns true at the first duplicate, the
-    signal to stop the model."""
+    or any item whose title was already sent ("Docker: ..." twice), so a list never shows the same
+    line or title twice. `repeated` turns true at the first duplicate line, or the second
+    duplicate title, the signal to stop the model."""
+
+    TITLE_REPEATS_BEFORE_STOP = 2
 
     def __init__(self) -> None:
         self._partial = ""
         self._seen: set[str] = set()
+        self._titles: set[str] = set()
+        self._title_repeats = 0
         self.repeated = False
 
     def push(self, text: str) -> str:
@@ -424,7 +430,16 @@ class LineGate:
         if key in self._seen:
             self.repeated = True
             return ""
+        title = title_key(line)
+        if title is not None and title in self._titles:
+            # Same title, different text: dropped, never shown. One such slip is allowed before
+            # stopping, since the next lines may still be new items.
+            self._title_repeats += 1
+            self.repeated = self._title_repeats >= self.TITLE_REPEATS_BEFORE_STOP
+            return ""
         self._seen.add(key)
+        if title is not None:
+            self._titles.add(title)
         return line + ending
 
 
@@ -564,18 +579,33 @@ def finalize_section_text(text: str, key: str | None = None) -> str:
         return "\n".join(group_by_topic(items))
     if key in NAMED_SECTIONS and only_items:
         return "\n".join(merge_named_items(items)) or NOT_COVERED
-    if key == "glossary":
-        terms: set[str] = set()
-        unique: list[str] = []
-        for line in cleaned:
-            term = line.lstrip("-•* ").split(":", 1)[0].strip().lower() if ":" in line else None
-            if term and term in terms:
+    return "\n".join(unique_titles(cleaned)).strip()
+
+
+def title_key(line: str) -> str | None:
+    """The item's title, normalized: "Docker" for "- **Docker**: containers". None for lines
+    without a short "Title: text" form (prose, URLs, checklist steps)."""
+    body = line.strip().lstrip("-•* ").strip()
+    if body.lower().startswith(("http://", "https://")) or ":" not in body[:70]:
+        return None
+    title = body.split(":", 1)[0].replace("*", "").replace("`", "").strip()
+    key = " ".join(title.lower().split())
+    return key or None
+
+
+def unique_titles(lines: list[str]) -> list[str]:
+    """The strict rule for every section: a title appears once. The first entry wins; later
+    entries with the same title, whatever their text, are dropped."""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for line in lines:
+        key = title_key(line)
+        if key is not None:
+            if key in seen:
                 continue
-            if term:
-                terms.add(term)
-            unique.append(line)
-        cleaned = unique
-    return "\n".join(cleaned).strip()
+            seen.add(key)
+        kept.append(line)
+    return kept
 
 
 # --------------------------------------------------------------------------- extractive fallback

@@ -147,3 +147,25 @@ def test_tech_stack_and_data_list_each_name_once():
         "- MQTT: WebSocket",
         "- TimescaleDB (on Postgres): Time-series storage",
     ]
+
+
+@pytest.mark.parametrize("key", ["architecture", "setup", "workflow", "glossary", "first_week", "purpose"])
+def test_no_title_appears_twice_in_any_section(key):
+    from kokoro_stream.assistant.briefing import finalize_section_text
+
+    text = "- Order API: takes orders\n- Notifier: sends mail\n- **Order API**: something else\n- order api: and again\n- A plain step without a title"
+    lines = finalize_section_text(text, key).splitlines()
+    titles = [line.split(":", 1)[0].lstrip("-* ").replace("*", "").strip().lower() for line in lines if ":" in line]
+    assert titles.count("order api") == 1 and lines[0] == "- Order API: takes orders"
+    assert "- A plain step without a title" in lines
+
+
+def test_stream_never_shows_a_title_twice():
+    from kokoro_stream.assistant.briefing import LineGate
+
+    gate = LineGate()
+    shown = gate.push("- Docker: containers\n- MQTT: messages\n- Docker: something else\n- Kafka: events\n") + gate.finish()
+    assert shown == "- Docker: containers\n- MQTT: messages\n- Kafka: events\n"
+    assert not gate.repeated  # one slip is allowed
+    gate.push("- MQTT: again\n")
+    assert gate.repeated  # the second repeated title stops the model
