@@ -380,6 +380,9 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     try { return JSON.parse(localStorage.getItem(`oa-checklist-${id}`) || "{}"); } catch (_) { return {}; }
   }
 
+  // Sections the server lists one entry per topic or name (see briefing.py finalize_section_text).
+  const GROUPED_KEYS = new Set(["risks", "tech_stack", "data"]);
+
   function renderRich(key, text) {
     const trimmed = text.trim();
     if (/^not covered in the document\.?$/i.test(trimmed)) {
@@ -402,7 +405,9 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
         const sentence = (text) => inline(text.charAt(0).toUpperCase() + text.slice(1) + ".");
         out.push(`<ul class="grouped">${list.items.map((i) => i.details.length > 1
           ? `<li><strong>${inline(i.topic)}</strong><ul>${i.details.map((d) => `<li>${sentence(d)}</li>`).join("")}</ul></li>`
-          : `<li><strong>${inline(i.topic)}</strong>: ${sentence(i.details[0] || "")}</li>`).join("")}</ul>`);
+          : i.details.length === 1
+            ? `<li><strong>${inline(i.topic)}</strong>: ${sentence(i.details[0])}</li>`
+            : `<li><strong>${inline(i.topic)}</strong></li>`).join("")}</ul>`);
       } else if (list.type === "check") {
         out.push(`<ul class="checklist">${list.items.map((item) => {
           const done = Boolean(checks && checks[item]);
@@ -432,13 +437,14 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
         else if (key === "glossary") {
           const m = item.match(/^\*{0,2}([^:]{1,60}?)\*{0,2}:\s+(.+)$/);
           if (m) { type = "dl"; entry = { term: m[1], def: m[2] }; }
-        } else if (key === "risks") {
-          // The server groups risks per topic: "- FastAPI: may not be running; Swagger may not load."
-          const m = item.match(/^([^:]{1,60}):\s+(.+)$/);
-          if (m) {
-            type = "grouped";
-            entry = { topic: m[1], details: m[2].replace(/\.\s*$/, "").split(/;\s+/).filter(Boolean) };
-          }
+        } else if (GROUPED_KEYS.has(key)) {
+          // The server lists one entry per topic or name, variants after it:
+          // "- FastAPI: may not be running; Swagger may not load" or "- Docker: Desktop; Compose".
+          const m = item.match(/^([^:]{1,70}):\s+(.+)$/);
+          type = "grouped";
+          entry = m && !/^https?$/i.test(m[1])
+            ? { topic: m[1], details: m[2].replace(/\.\s*$/, "").split(/;\s+/).filter(Boolean) }
+            : { topic: item.replace(/\.\s*$/, ""), details: [] };
         }
         if (!list || list.type !== type) { flushList(); list = { type, items: [] }; }
         list.items.push(entry);

@@ -478,6 +478,66 @@ def group_by_topic(lines: list[str]) -> list[str]:
     return merged
 
 
+# Tech stack and data list named things; each name gets one entry and variants go under their base
+# name ("Docker: containerization; Compose — managing containers; Desktop — local development").
+NAMED_SECTIONS = frozenset({"tech_stack", "data"})
+CATEGORY_NAMES = frozenset(
+    "infrastructure cloud frontend backend database databases language languages framework frameworks "
+    "tool tools tooling devops ci/cd monitoring other others platform runtime storage".split()
+)
+# A name ending in a command word, or with a flag: "Docker ps", "Docker compose down", "up -d".
+CLI_COMMAND = re.compile(r"\s(?:ps|up|down|run|exec|logs|build|start|stop|pull|push|rm|ls|apply|get)$|\s--?\w", re.I)
+NAME_DASH = re.compile(r"\s+[-–—]\s+")
+NAME_DETAIL_SEPARATOR = " — "
+
+
+def merge_named_items(lines: list[str]) -> list[str]:
+    entries: list[tuple[str, str]] = []
+    for line in lines:
+        body = line.strip().lstrip("-•* ").strip()
+        is_url = body.lower().startswith(("http://", "https://"))
+        if ":" in body[:70] and not is_url:
+            name, detail = body.split(":", 1)
+        elif NAME_DASH.search(body) and not is_url:
+            name, detail = NAME_DASH.split(body, 1)  # "TimescaleDB (on Postgres) - Time-series storage"
+        else:
+            name, detail = body, ""
+        name, detail = name.strip().rstrip("."), detail.strip().lstrip("-–— ").rstrip(".")
+        if not name or CLI_COMMAND.search(name):
+            continue  # "Docker ps", "docker compose up -d --build" are commands, not technologies
+        entries.append((name, detail))
+    known = {name.lower() for name, _ in entries}
+    merged: dict[str, tuple[str, list[str]]] = {}
+    seen: set[str] = set()
+    for name, detail in entries:
+        lower = name.lower()
+        if lower in seen:
+            continue  # one entry per name; later copies are usually another tool's text
+        seen.add(lower)
+        listed = [part.strip().lower() for part in detail.split(",") if part.strip()]
+        if listed and all(part in known or part == lower for part in listed):
+            detail = ""  # "PostgreSQL: PostgreSQL", "Docker: Docker, Docker Compose"
+        if lower in CATEGORY_NAMES and not detail:
+            continue  # "Infrastructure: Docker, Docker Compose" only repeats other entries
+        # A variant goes under its base only when the base is itself listed ("Docker Desktop" under
+        # "Docker"); "Argo CD" or "HashiCorp Vault" on their own stay whole names.
+        first = lower.split()[0]
+        grouped = first != lower and first in known and not lower.startswith(("http://", "https://"))
+        base_key = first if grouped else lower
+        if base_key not in merged:
+            merged[base_key] = (name.split()[0] if grouped else name, [])
+        base, parts = merged[base_key]
+        rest = name[len(name.split()[0]):].strip() if grouped else ""
+        if rest and detail:
+            parts.append(f"{rest}{NAME_DETAIL_SEPARATOR}{detail}")
+        elif rest or detail:
+            parts.append(rest or detail)
+    output: list[str] = []
+    for base, parts in merged.values():
+        output.append(f"- {base}: {DETAIL_SEPARATOR.join(parts)}" if parts else f"- {base}")
+    return output
+
+
 def finalize_section_text(text: str, key: str | None = None) -> str:
     """The stored section: duplicate lines removed, and "X: not covered" items dropped when the
     section has real content. A section with nothing but such lines becomes NOT_COVERED. Items in
@@ -499,8 +559,11 @@ def finalize_section_text(text: str, key: str | None = None) -> str:
         return NOT_COVERED
     cleaned = [line for line in kept if not line or not NOTHING_HERE.search(line)]
     items = [line for line in cleaned if line.lstrip().startswith(("-", "•", "*"))]
-    if key in GROUPED_SECTIONS and items and len(items) == len([line for line in cleaned if line]):
+    only_items = items and len(items) == len([line for line in cleaned if line])
+    if key in GROUPED_SECTIONS and only_items:
         return "\n".join(group_by_topic(items))
+    if key in NAMED_SECTIONS and only_items:
+        return "\n".join(merge_named_items(items)) or NOT_COVERED
     if key == "glossary":
         terms: set[str] = set()
         unique: list[str] = []

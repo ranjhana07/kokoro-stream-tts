@@ -267,7 +267,10 @@ def test_briefing_stream_contract_and_cache(tmp_path):
     assert order == [(kind, key) for key in SECTION_KEYS for kind in ("section", "section_done")]
     texts = collect(events)
     done = {event["key"]: event for event in events if event["type"] == "section_done"}
-    assert all(texts[key] == done[key]["text"] for key in SECTION_KEYS if key != "glossary")
+    # Sections merged at the end (one entry per term, topic or name) may differ from the stream;
+    # the page shows section_done's text.
+    rewritten = {"glossary", "risks", "tech_stack", "data"}
+    assert all(texts[key] == done[key]["text"] for key in SECTION_KEYS if key not in rewritten)
     assert done["glossary"]["text"] == NOT_COVERED
     assert done["purpose"]["text"] == "- Fact about Goals and scope from the document."
     metrics, last = events[-2], events[-1]

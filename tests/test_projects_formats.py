@@ -118,3 +118,32 @@ def test_cut_off_duplicates_and_nothing_here_lines_are_dropped():
     assert finalize_section_text(purpose, "purpose") == "- The project is not for production use; it is for a development environment."
     risks = "- Docker Desktop not running.\n- FastAPI backend not running.\n- Open or undecided questions not listed in the document."
     assert finalize_section_text(risks, "risks").splitlines() == ["- Docker: Desktop not running.", "- FastAPI: backend not running."]
+
+
+def test_tech_stack_and_data_list_each_name_once():
+    from kokoro_stream.assistant.briefing import finalize_section_text
+
+    tech = "\n".join([
+        "- Docker: for containerization",
+        "- Docker compose: for managing Docker containers",
+        "- Docker Desktop: for local development",
+        "- Docker ps: for listing running containers",
+        "- Docker compose down: for stopping containers",
+        "- PostgreSQL: PostgreSQL",
+        "- Infrastructure: Docker, PostgreSQL",
+        "- Argo CD: GitOps",
+        "- Kubernetes: control plane",
+        "- Kubernetes: Service mesh for observability",
+        "- Docker: for containerization",
+    ])
+    assert finalize_section_text(tech, "tech_stack").splitlines() == [
+        "- Docker: for containerization; compose — for managing Docker containers; Desktop — for local development",
+        "- PostgreSQL",
+        "- Argo CD: GitOps",
+        "- Kubernetes: control plane",
+    ]
+    data = "- MQTT\n- MQTT WebSocket\n- TimescaleDB (on Postgres) - Time-series storage\n- MQTT"
+    assert finalize_section_text(data, "data").splitlines() == [
+        "- MQTT: WebSocket",
+        "- TimescaleDB (on Postgres): Time-series storage",
+    ]
