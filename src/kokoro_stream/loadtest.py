@@ -96,7 +96,7 @@ def write_csv(path: Path, samples: Sequence[StreamSample]) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kokoro-loadtest", description="Open concurrent streams and report TTFA and real-time factor")
-    parser.add_argument("--url", default="http://localhost:8000")
+    parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--streams", type=int, default=25)
     parser.add_argument("--voice")
     parser.add_argument("--speed", type=float, default=1.0)

@@ -3,7 +3,9 @@ from __future__ import annotations
 import hmac
 from typing import Iterable, Mapping
 
-OPEN_ENDPOINTS = frozenset({"healthz", "metrics_endpoint", "static"})
+OPEN_ENDPOINTS = frozenset(
+    {"healthz", "metrics_endpoint", "static", "assistant.index", "assistant.chat", "assistant.static"}
+)
 
 
 def extract_token(headers: Mapping[str, str]) -> str:

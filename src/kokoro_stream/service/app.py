@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import time
 import uuid
 from pathlib import Path
@@ -8,13 +9,19 @@ from flask import Flask, Response, g, jsonify, request, send_file
 
 from kokoro_stream import __version__
 from kokoro_stream.audio_io import encode_wav, streaming_wav_header
+from kokoro_stream.assistant.config import AssistantSettings
+from kokoro_stream.assistant.generators import AnswerGenerator
+from kokoro_stream.assistant.routes import register_assistant
 from kokoro_stream.config import Settings
 from kokoro_stream.engine.base import EngineError, SpeechEngine, warm_up
 from kokoro_stream.engine.factory import build_engine
 from kokoro_stream.engine.voice_info import describe_voice
-from kokoro_stream.jobs.kafka_io import JobPublisher, KafkaJobPublisher, parse_client_config
+from kokoro_stream.jobs.metrics import JobMetrics
 from kokoro_stream.jobs.models import JobRequest, JobState, JobStatus, new_job_id
+from kokoro_stream.jobs.queue import JobPublisher, LocalJobQueue
+from kokoro_stream.jobs.sinks import sink_for
 from kokoro_stream.jobs.store import FileJobStore, JobStore
+from kokoro_stream.jobs.worker import JobWorker
 from kokoro_stream.service.auth import OPEN_ENDPOINTS, extract_token, is_authorized
 from kokoro_stream.service.limits import ReleasingIterator, StreamLimiter
 from kokoro_stream.service.metrics import Metrics
@@ -37,17 +44,11 @@ def create_app(
     engine: SpeechEngine | None = None,
     publisher: JobPublisher | None = None,
     job_store: JobStore | None = None,
+    assistant_settings: AssistantSettings | None = None,
+    answer_generator: AnswerGenerator | None = None,
 ) -> Flask:
     settings = settings or Settings.from_env()
     engine = engine or build_engine(settings)
-    if publisher is None and settings.kafka_bootstrap:
-        publisher = KafkaJobPublisher(
-            settings.kafka_bootstrap,
-            settings.kafka_request_topic,
-            settings.kafka_status_topic,
-            dead_letter_topic=settings.kafka_dead_letter_topic,
-            client_config=parse_client_config(settings.kafka_client_config),
-        )
     job_store = job_store or FileJobStore(Path(settings.output_dir) / "status")
     voices_available = engine.voices()
     default_voice = (
@@ -64,8 +65,27 @@ def create_app(
     synthesizer = StreamingSynthesizer(
         engine, pool, settings, chunk_observer=metrics.chunk_latency.observe, cache=cache
     )
+    job_queue: LocalJobQueue | None = None
+    if publisher is None and settings.job_workers > 0:
+        output = Path(settings.output_dir)
+        job_queue = LocalJobQueue(job_store, output / "dead", workers=settings.job_workers)
+        job_worker = JobWorker(
+            # Jobs get their own synthesizer without the chunk cache, so long documents do not
+            # evict cached stream chunks, and they run at background priority on the shared pool.
+            synthesizer=StreamingSynthesizer(engine, pool, settings),
+            store=job_store,
+            sink=sink_for(settings.job_output),
+            publisher=job_queue,
+            work_dir=output / "tmp",
+            max_attempts=settings.job_max_attempts,
+            metrics=JobMetrics(metrics.registry),
+        )
+        job_queue.set_handler(job_worker.process)
+        atexit.register(job_queue.shutdown)
+        publisher = job_queue
     app = Flask(__name__)
     app.extensions["synthesizer"] = synthesizer
+    app.extensions["job_queue"] = job_queue
     app.extensions["metrics"] = metrics
 
     def read_request(max_chars: int) -> TTSRequest:
@@ -114,6 +134,7 @@ def create_app(
             status="ok",
             version=__version__,
             engine=type(engine).__name__,
+            device=getattr(engine, "device", "cpu"),
             sample_rate=engine.sample_rate,
         )
 
@@ -227,5 +248,19 @@ def create_app(
         if root != target.parent or not target.is_file():
             return jsonify(error="audio file is not available"), 404
         return send_file(target, mimetype="audio/wav", download_name=f"{job_id}.wav")
+
+    assistant_settings = assistant_settings or AssistantSettings.from_env()
+    if assistant_settings.enabled:
+        register_assistant(
+            app,
+            settings=assistant_settings,
+            synthesizer=synthesizer,
+            service_metrics=metrics,
+            limiter=limiter,
+            voices=voices_available,
+            default_voice=default_voice,
+            generator=answer_generator,
+            projects_dir=Path(settings.output_dir) / "projects",
+        )
 
     return app

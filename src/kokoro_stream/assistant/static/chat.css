@@ -1,0 +1,107 @@
+/* Layout of the docs chat page (/chat). Shared tokens and components are in app.css. */
+.chat-page { min-height: 100vh; display: flex; flex-direction: column; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px));
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+@media (min-width: 901px) { .topbar { padding-inline: 24px; } }
+
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.topbar h1 { font-size: 17px; margin: 0; }
+.tagline { margin: 0; color: var(--muted); font-size: 13px; }
+.status { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  padding: 20px 24px;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  min-height: 0;
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-height: 70vh;
+  max-height: calc(100vh - 120px);
+  min-width: 0;
+}
+
+.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+}
+.card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 8px; }
+.card h2 { font-size: 14px; margin: 0; }
+.hint, .footnote { color: var(--muted); font-size: 12px; }
+.card .muted { font-size: 12px; }
+.footnote { margin: 10px 0 0; }
+
+.waterfall { display: grid; gap: 7px; }
+.wf-row { display: grid; grid-template-columns: 112px 1fr 58px; align-items: center; gap: 8px; font-size: 12px; }
+.wf-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-track { position: relative; height: 10px; background: var(--surface-2); border-radius: 5px; overflow: hidden; }
+.wf-bar { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bar-server); border-radius: 5px; min-width: 2px; }
+.wf-row.key .wf-bar { background: var(--bar-key); }
+.wf-row.heard .wf-bar { background: var(--bar-heard); }
+.wf-row.key .wf-label, .wf-row.heard .wf-label { color: var(--ink); font-weight: 600; }
+.wf-value { text-align: right; font-variant-numeric: tabular-nums; }
+.wf-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+
+/* Trend of "first audio heard" over recent answers. */
+.trend { margin: 0 0 12px; }
+.trend figcaption { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.trend figcaption .hint { font-weight: 400; }
+.spark { display: block; width: 100%; height: 70px; overflow: visible; }
+.spark text { fill: var(--muted); font-size: 10px; font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.spark .axis { stroke: var(--line-strong); stroke-width: 1; }
+.spark .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
+.spark .area { fill: var(--ok-bg); stroke: none; }
+.spark .line { fill: none; stroke: var(--bar-heard); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.spark .dot { fill: var(--bar-heard); }
+.spark .dot.last { fill: var(--surface); stroke: var(--bar-heard); stroke-width: 2; }
+.trend-summary { margin: 4px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.trend-summary strong { color: var(--ink); }
+
+.stats { width: 100%; border-collapse: collapse; font-size: 12px; }
+.stats th, .stats td { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.stats th:first-child, .stats td:first-child { text-align: left; }
+.stats th { color: var(--muted); font-weight: 500; }
+.stats tr.key td { font-weight: 600; }
+
+.files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; }
+.files li { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 12px max(12px, env(safe-area-inset-left, 0px)); }
+  .chat { max-height: none; min-height: 60vh; }
+}

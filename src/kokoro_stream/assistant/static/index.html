@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Onboarding Assistant</title>
+  <meta name="description" content="Paste a project document and get a briefing, an architecture diagram and a voice assistant that answers from it.">
+  <link rel="stylesheet" href="/assistant/static/app.css">
+  <link rel="stylesheet" href="/assistant/static/portal.css">
+</head>
+<body class="portal">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-nav">
+    <div class="wrap nav-inner">
+      <a class="brandmark" href="#/" aria-label="Home">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="28" height="28"><rect x="2.5" y="2.5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="16.5" y="16.5" width="9" height="9" rx="2" fill="currentColor"/><path d="M11.5 7h5a4 4 0 0 1 4 4v5.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </span>
+        <span class="brand-text">
+          <span class="company" id="company-name">Your Company</span>
+          <span class="product">Onboarding Assistant</span>
+        </span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#/" data-nav="home">Home</a>
+        <a href="#/analyze" data-nav="analyze">Analyze a project</a>
+        <a href="/chat">Ask the docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Home: hero, analyze form, recent projects -->
+    <div id="view-home" class="view">
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Onboarding Assistant · for new project trainees</p>
+            <h1>Get up to speed on any project in minutes</h1>
+            <p class="lede">Paste the project document you were handed. You get a structured briefing, a drawing of how the system fits together, and an assistant that answers your questions out loud, citing the document.</p>
+            <div class="hero-actions">
+              <a class="btn primary" href="#/analyze">Analyze a project</a>
+              <button type="button" class="btn" id="hero-sample">Try a sample</button>
+            </div>
+          </div>
+          <ol class="how" aria-label="How it works">
+            <li>
+              <span class="step-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M5 2.5h7l3.5 3.5v11.5H5z M12 2.5V6h3.5 M7.5 10h6 M7.5 13h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+              <div><h2>Paste the document</h2><p>A design doc, README or handover note. Markdown, text, PDF or Word.</p></div>
+            </li>
+            <li>
+              <span class="step-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M3 4.5h14 M3 8.5h10 M3 12.5h14 M3 16.5h7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+              <div><h2>Read the briefing</h2><p>Purpose, architecture, setup, glossary, risks and a first-week checklist.</p></div>
+            </li>
+            <li>
+              <span class="step-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18"><rect x="1.5" y="7" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="12.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.5 9.5h3.5V5h3.5 M10 9.5V15h3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+              <div><h2>See the architecture</h2><p>Components and connections drawn as a diagram you can explore and export.</p></div>
+            </li>
+            <li>
+              <span class="step-glyph" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18"><rect x="7" y="2" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 9.5a6 6 0 0 0 12 0 M10 15.5v2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+              <div><h2>Ask anything</h2><p>Type or speak a question; the answer is read aloud while it is written.</p></div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <div class="wrap home-grid">
+        <section class="analyze" id="analyze" aria-labelledby="analyze-title">
+          <div class="section-head">
+            <h2 id="analyze-title">Analyze a project</h2>
+            <span class="chip" id="engine-chip" tabindex="0" hidden></span>
+          </div>
+          <form id="analyze-form" class="analyze-form" novalidate>
+            <label class="field">
+              <span class="field-label">Project name <span class="optional">optional</span></span>
+              <input type="text" id="doc-title" maxlength="160" placeholder="Taken from the first heading if left empty" autocomplete="off">
+            </label>
+            <div class="dropzone" id="dropzone">
+              <label class="field-label" for="doc-text">Project document</label>
+              <textarea id="doc-text" rows="12" placeholder="Paste the design doc, README or handover notes here, or drop a file onto this box." spellcheck="false"></textarea>
+              <div class="drop-hint" aria-hidden="true"><span>Drop the file to load it</span></div>
+              <div class="attachment" id="attachment" hidden>
+                <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5H5z M12 2.5V6h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+                <span id="attachment-name"></span>
+                <span class="hint">will be read on the server</span>
+                <button type="button" class="link" id="remove-file">Remove</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="btn small file-btn">
+                <input type="file" id="file-input" accept=".md,.markdown,.txt,.rst,.pdf,.docx" class="visually-hidden">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 11V2.5 M4.5 6 8 2.5 11.5 6 M2.5 11v2.5h11V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Choose a file
+              </label>
+              <button type="button" class="btn small" id="sample-btn">Try a sample</button>
+              <span class="char-count" id="char-count" aria-live="polite"></span>
+            </div>
+            <p class="form-error" id="form-error" role="alert" hidden></p>
+            <div class="form-foot">
+              <p class="privacy" id="privacy">Checking where documents are analyzed…</p>
+              <button type="submit" class="btn primary" id="analyze-btn" disabled>Analyze project</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="recent" aria-labelledby="recent-title">
+          <div class="section-head">
+            <h2 id="recent-title">Recent projects <span class="count" id="recent-count"></span></h2>
+            <button type="button" class="link" id="refresh-projects">Refresh</button>
+          </div>
+          <ul class="recent-list" id="recent-list">
+            <li class="recent-empty">Loading…</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+
+    <!-- Project: briefing, diagram, ask -->
+    <div id="view-project" class="view" hidden>
+      <section class="project-head">
+        <div class="wrap">
+          <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Projects</a><span aria-hidden="true">/</span><span id="crumb-title" aria-current="page"></span></nav>
+          <h1 id="p-title">Loading…</h1>
+          <div class="p-meta-row">
+            <div class="p-meta" id="p-meta"></div>
+            <span class="chip" id="model-chip" tabindex="0" hidden></span>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Project views">
+            <a href="#" role="tab" id="tab-briefing" aria-controls="panel-briefing" aria-selected="true">Briefing</a>
+            <a href="#" role="tab" id="tab-diagram" aria-controls="panel-diagram" aria-selected="false" tabindex="-1">Architecture</a>
+            <a href="#" role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</a>
+          </div>
+        </div>
+      </section>
+
+      <div class="wrap project-body">
+        <section id="panel-briefing" role="tabpanel" aria-labelledby="tab-briefing">
+          <div class="brief-bar">
+            <div class="brief-progress" id="brief-progress" hidden>
+              <div class="bar" aria-hidden="true"><span></span></div>
+              <span class="progress-text" aria-live="polite"></span>
+            </div>
+            <div class="brief-actions">
+              <button type="button" class="btn small" id="listen-btn" aria-pressed="false" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 6v4h2.5l3.5 3V3L5 6z" fill="currentColor"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5 M12.8 3.5a6 6 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                <span class="label">Listen to summary</span>
+              </button>
+              <button type="button" class="btn small" id="regen-btn">Regenerate</button>
+              <button type="button" class="btn small" id="copy-md-btn" disabled>Copy as Markdown</button>
+              <button type="button" class="btn small" id="download-md-btn" disabled>Download .md</button>
+              <button type="button" class="btn small" id="print-btn" disabled>Print</button>
+            </div>
+          </div>
+          <div id="brief-notices" class="brief-notices" role="status"></div>
+          <div class="brief-grid">
+            <nav class="toc" aria-label="Briefing sections">
+              <p class="toc-title">On this page</p>
+              <ol id="toc"></ol>
+            </nav>
+            <div class="sections" id="sections"></div>
+          </div>
+        </section>
+
+        <section id="panel-diagram" role="tabpanel" aria-labelledby="tab-diagram" hidden>
+          <div class="diagram-tools" id="diagram-tools" hidden>
+            <div class="tool-group" role="group" aria-label="Zoom">
+              <button type="button" class="btn small" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+              <button type="button" class="btn small" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" class="btn small" id="zoom-fit" title="Fit the diagram to the screen">Fit</button>
+            </div>
+            <div class="tool-group" role="group" aria-label="Export">
+              <button type="button" class="btn small" id="export-svg">Export SVG</button>
+              <button type="button" class="btn small" id="export-png">Export PNG</button>
+              <button type="button" class="btn small" id="copy-mermaid">Copy Mermaid</button>
+              <button type="button" class="btn small quiet" id="regen-diagram">Regenerate</button>
+            </div>
+          </div>
+          <div class="diagram-status" id="diagram-status" hidden></div>
+          <figure class="diagram-stage" id="diagram-stage" hidden>
+            <div class="diagram-frame">
+              <div class="diagram-host" id="diagram-host"></div>
+              <aside class="node-detail" id="node-detail" aria-live="polite"></aside>
+            </div>
+            <figcaption>
+              <span id="diagram-meta"></span>
+              <ul class="legend" id="diagram-legend" aria-label="Component kinds"></ul>
+            </figcaption>
+            <div class="diagram-warnings" id="diagram-warnings" hidden></div>
+          </figure>
+        </section>
+
+        <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden>
+          <div class="ask-box">
+            <div class="ask-head">
+              <h2 id="ask-title">Ask about this project</h2>
+              <p class="hint">Answers come only from this document, with numbered citations. They are read aloud as they are written.</p>
+            </div>
+            <div class="messages" id="pa-messages">
+              <div class="empty" id="pa-empty">
+                <p>Start with one of these, or ask your own question.</p>
+                <div class="suggestions" id="pa-suggestions">
+                  <button type="button">What does this project do, in two sentences?</button>
+                  <button type="button">How do I run it locally?</button>
+                  <button type="button">Which parts should I read first?</button>
+                  <button type="button">What are the biggest risks?</button>
+                </div>
+              </div>
+            </div>
+            <form class="composer" id="pa-composer" autocomplete="off">
+              <div class="input-row">
+                <textarea id="pa-question" rows="1" placeholder="Ask about this project…" aria-label="Your question" maxlength="2000"></textarea>
+                <button type="button" class="icon-button" id="pa-mic" title="Ask out loud" aria-label="Ask out loud" aria-pressed="false" hidden>
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+                </button>
+                <button type="submit" class="send" id="pa-send">Ask</button>
+              </div>
+              <div class="options">
+                <label>Voice <select id="pa-voice"></select></label>
+                <label>Speed <input type="range" id="pa-speed" min="0.75" max="1.5" step="0.05" value="1"><output id="pa-speed-value">1.00×</output></label>
+                <label class="toggle"><input type="checkbox" id="pa-speak" checked> Speak answers</label>
+                <span class="kbd-hint"><kbd>Esc</kbd> stops</span>
+                <button type="button" class="link" id="pa-clear">New conversation</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <strong id="footer-company">Your Company</strong> · Onboarding Assistant
+        <p>Briefings and diagrams are generated from the document you provide. Check important details with the project team.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="#/analyze">Analyze a project</a>
+        <a href="/chat">Ask the docs</a>
+        <a href="/metrics" target="_blank" rel="noopener">Service metrics</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <!-- Screen readers hear each answer once, when it is complete, not on every token. -->
+  <div class="visually-hidden" id="announcer" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    // ?mock=1 fakes the project endpoints with canned data, for development without the backend.
+    if (/[?&]mock=1\b/.test(location.search)) document.write('<script src="/assistant/static/mock.js"><\/script>');
+  </script>
+  <script src="/assistant/static/app.js"></script>
+  <script src="/assistant/static/diagram.js"></script>
+  <script src="/assistant/static/portal.js"></script>
+</body>
+</html>

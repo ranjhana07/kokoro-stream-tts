@@ -23,7 +23,11 @@ dependencies = [
 
 [project.optional-dependencies]
 kokoro = ["onnxruntime>=1.18", "misaki[en]>=0.9", "phonemizer-fork>=3.3", "espeakng-loader>=0.2"]
-kafka = ["confluent-kafka>=2.4", "boto3>=1.34"]
+# NVIDIA GPU. Install this instead of "kokoro", not alongside it: both provide the onnxruntime module.
+kokoro-gpu = ["onnxruntime-gpu[cuda,cudnn]>=1.21", "misaki[en]>=0.9", "phonemizer-fork>=3.3", "espeakng-loader>=0.2"]
+s3 = ["boto3>=1.34"]
+assistant = ["anthropic>=2.14"]
+pdf = ["pypdf>=4.0"]
 serve = ["gunicorn>=22.0"]
 play = ["sounddevice>=0.4"]
 dev = ["pytest>=8.0"]
@@ -31,9 +35,9 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 kokoro-client = "kokoro_stream.client:main"
 kokoro-loadtest = "kokoro_stream.loadtest:main"
-kokoro-worker = "kokoro_stream.jobs.worker:main"
 kokoro-bench = "kokoro_stream.bench.cli:main"
 kokoro-bench-report = "kokoro_stream.bench.report:main"
+kokoro-assistant-bench = "kokoro_stream.assistant.bench:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -43,4 +47,4 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]
-kokoro_stream = ["py.typed"]
+kokoro_stream = ["py.typed", "assistant/static/*"]

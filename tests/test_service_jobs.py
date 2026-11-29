@@ -19,8 +19,8 @@ class RecordingPublisher:
         pass
 
 
-def make_client(tmp_path, publisher):
-    settings = Settings(default_voice="sine_mid", output_dir=str(tmp_path))
+def make_client(tmp_path, publisher, **overrides):
+    settings = Settings(default_voice="sine_mid", output_dir=str(tmp_path), **overrides)
     app = create_app(
         settings,
         SineEngine(sample_rate=settings.sample_rate),
@@ -59,8 +59,8 @@ def test_unknown_job_is_404(tmp_path):
     assert client.get("/v1/jobs/not-a-job-id").status_code == 404
 
 
-def test_jobs_unavailable_without_publisher(tmp_path):
-    client = make_client(tmp_path, None)
+def test_jobs_unavailable_when_job_workers_is_zero(tmp_path):
+    client = make_client(tmp_path, None, job_workers=0)
     assert client.post("/v1/jobs", json={"text": "Hello."}).status_code == 503
 
 

@@ -1,0 +1,385 @@
+{
+  "about": "Retrieval eval for the onboarding assistant over the default corpus (README.md, benchmarks/README.md). A passage is relevant when it matches any entry in 'relevant': every string in 'contains' must appear in the passage text, 'title' must be a substring of the passage title, and 'source' must equal the passage source. 'facts' are strings that should all appear somewhere in the top-k passages (fact coverage). Matching is case-sensitive and never uses passage ids, which change when chunking changes.",
+  "questions": [
+    {
+      "question": "Which settings control the prefetch window?",
+      "relevant": [
+        {
+          "contains": [
+            "PREFETCH_DEPTH"
+          ]
+        }
+      ],
+      "facts": [
+        "PREFETCH_DEPTH",
+        "PREFETCH_WORKERS",
+        "PREFETCH_HEAD_FIRST"
+      ]
+    },
+    {
+      "question": "How many chunks are synthesized ahead of playback for each stream?",
+      "relevant": [
+        {
+          "contains": [
+            "PREFETCH_DEPTH"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How many prefetch workers are there by default?",
+      "relevant": [
+        {
+          "contains": [
+            "PREFETCH_WORKERS"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "What does head first prefetching do?",
+      "relevant": [
+        {
+          "contains": [
+            "PREFETCH_HEAD_FIRST"
+          ]
+        },
+        {
+          "contains": [
+            "--no-head-first"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I run the test suite?",
+      "relevant": [
+        {
+          "title": "Testing"
+        },
+        {
+          "contains": [
+            "make test"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I start the server with gunicorn in production?",
+      "relevant": [
+        {
+          "contains": [
+            "kokoro_stream.wsgi:app"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "What is the wsgi entry point?",
+      "relevant": [
+        {
+          "contains": [
+            "kokoro_stream.wsgi:app"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How big is the header of each audio frame?",
+      "relevant": [
+        {
+          "contains": [
+            "20 byte header"
+          ]
+        },
+        {
+          "contains": [
+            "| Offset | Size |"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Can I run Kokoro on my NVIDIA GPU?",
+      "relevant": [
+        {
+          "contains": [
+            "KOKORO_PROVIDERS=auto"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Which model files do I need to download?",
+      "relevant": [
+        {
+          "contains": [
+            "voices-v1.0.bin",
+            "KOKORO_VOCAB_PATH"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I submit a long document to be synthesized in the background?",
+      "relevant": [
+        {
+          "contains": [
+            "POST /v1/jobs"
+          ]
+        },
+        {
+          "contains": [
+            "Jobs run on background threads"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "What happens when a job keeps failing?",
+      "relevant": [
+        {
+          "contains": [
+            "JOB_MAX_ATTEMPTS",
+            "dead"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Where is job status stored and does it survive a restart?",
+      "relevant": [
+        {
+          "contains": [
+            "OUTPUT_DIR/status"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I protect the API with a key?",
+      "relevant": [
+        {
+          "contains": [
+            "API_KEYS"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Which Prometheus metrics does the service export?",
+      "relevant": [
+        {
+          "contains": [
+            "tts_time_to_first_audio_seconds"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How can I make the first chunk shorter so audio starts sooner?",
+      "relevant": [
+        {
+          "contains": [
+            "FIRST_CHUNK_CHARS"
+          ]
+        },
+        {
+          "contains": [
+            "first chunk 20 characters"
+          ]
+        }
+      ],
+      "facts": [
+        "FIRST_CHUNK_CHARS"
+      ]
+    },
+    {
+      "question": "How are chunks blended together so there are no clicks?",
+      "relevant": [
+        {
+          "contains": [
+            "equal-power"
+          ]
+        },
+        {
+          "contains": [
+            "CROSSFADE_MS"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How many streams can run at once before requests are rejected?",
+      "relevant": [
+        {
+          "contains": [
+            "MAX_STREAMS"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "What is the URL path of the streaming endpoint?",
+      "relevant": [
+        {
+          "contains": [
+            "/v1/tts/stream"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Can the stream endpoint return raw PCM or WAV instead of frames?",
+      "relevant": [
+        {
+          "contains": [
+            "`format`: `frames`"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Which language model writes the assistant's answers?",
+      "relevant": [
+        {
+          "contains": [
+            "The default is `llama3.2`"
+          ]
+        },
+        {
+          "contains": [
+            "ASSISTANT_LLM=auto"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Why should I use 127.0.0.1 instead of localhost?",
+      "relevant": [
+        {
+          "contains": [
+            "::1"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I make the assistant pick up edited docs?",
+      "relevant": [
+        {
+          "contains": [
+            "Reindex"
+          ]
+        },
+        {
+          "contains": [
+            "/v1/assistant/reindex"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I point the assistant at my own project's documentation?",
+      "relevant": [
+        {
+          "contains": [
+            "ASSISTANT_DOCS"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I load test the service with many concurrent streams?",
+      "relevant": [
+        {
+          "contains": [
+            "kokoro-loadtest --url"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Is streaming faster than full synthesis for time to first audio?",
+      "relevant": [
+        {
+          "title": "Time to first audio"
+        }
+      ]
+    },
+    {
+      "question": "Does the service keep up with 25 simultaneous streams?",
+      "relevant": [
+        {
+          "title": "Concurrent streams"
+        }
+      ]
+    },
+    {
+      "question": "Did prefetch depth make a difference in the ablations?",
+      "relevant": [
+        {
+          "contains": [
+            "prefetch depth 1 / 2 / 5"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "What is inside the benchmark result files?",
+      "relevant": [
+        {
+          "source": "benchmarks/README.md",
+          "contains": [
+            "host description"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Which SSML tags are supported?",
+      "relevant": [
+        {
+          "contains": [
+            "text/ssml.py"
+          ]
+        },
+        {
+          "contains": [
+            "SSML works on both endpoints"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How are numbers, dates and currency read out?",
+      "relevant": [
+        {
+          "contains": [
+            "text/normalizer.py"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "Where is the Flask app code in the repository?",
+      "relevant": [
+        {
+          "contains": [
+            "Flask app, request parsing"
+          ]
+        }
+      ]
+    },
+    {
+      "question": "How do I hear the audio while it is streaming from the client?",
+      "relevant": [
+        {
+          "contains": [
+            "--play"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from prometheus_client import CollectorRegistry, Counter, Histogram, start_http_server
+from prometheus_client import CollectorRegistry, Counter, Histogram
 
 JOB_BUCKETS = (0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600)
 
@@ -18,6 +18,3 @@ class JobMetrics:
         self.audio_seconds = Counter(
             "tts_job_audio_seconds_total", "Seconds of audio written by finished jobs", registry=self.registry
         )
-
-    def serve(self, port: int) -> None:
-        start_http_server(port, registry=self.registry)

@@ -13,6 +13,7 @@ Result = TypeVar("Result")
 
 HEAD_PRIORITY = 0
 BODY_PRIORITY = 1
+BACKGROUND_PRIORITY = 2
 STOP_PRIORITY = 99
 
 
@@ -74,8 +75,10 @@ class StreamPrefetcher(Generic[Item, Result]):
         worker: Callable[[Item], Result],
         depth: int = 3,
         head_first: bool = True,
+        background: bool = False,
     ) -> None:
         self._pool = pool
+        self._background = background
         self._items: Iterator[Item] = iter(items)
         self._worker = worker
         self._depth = max(1, depth)
@@ -92,7 +95,10 @@ class StreamPrefetcher(Generic[Item, Result]):
                 item = next(self._items)
             except StopIteration:
                 return
-            priority = HEAD_PRIORITY if self._submitted == 0 else BODY_PRIORITY
+            if self._background:
+                priority = BACKGROUND_PRIORITY
+            else:
+                priority = HEAD_PRIORITY if self._submitted == 0 else BODY_PRIORITY
             self._submitted += 1
             self._window.append(self._pool.submit(self._worker, item, priority=priority))
 

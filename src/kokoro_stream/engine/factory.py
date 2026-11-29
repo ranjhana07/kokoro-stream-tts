@@ -18,6 +18,7 @@ def build_engine(settings: Settings) -> SpeechEngine:
             vocab_path=settings.vocab_path,
             providers=settings.providers,
             intra_op_threads=settings.intra_op_threads,
+            gpu_mem_mb=settings.gpu_mem_mb,
             phonemizer_preference=settings.phonemizer,
         )
     raise EngineError(f"unknown engine: {settings.engine}")

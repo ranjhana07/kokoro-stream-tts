@@ -1,31 +1,18 @@
 from __future__ import annotations
 
-import json
 import logging
-import signal
-import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 from kokoro_stream.audio_io import WavFileWriter
-from kokoro_stream.config import Settings
-from kokoro_stream.engine.base import EngineError, warm_up
-from kokoro_stream.engine.factory import build_engine
-from kokoro_stream.logging_setup import configure_logging
-from kokoro_stream.jobs.kafka_io import (
-    JobPublisher,
-    KafkaJobPublisher,
-    build_consumer,
-    parse_client_config,
-)
+from kokoro_stream.engine.base import EngineError
 from kokoro_stream.jobs.metrics import JobMetrics
 from kokoro_stream.jobs.models import JobRequest, JobState, JobStatus
-from kokoro_stream.jobs.sinks import OutputSink, sink_for
-from kokoro_stream.jobs.store import FileJobStore, JobStore
+from kokoro_stream.jobs.queue import JobPublisher
+from kokoro_stream.jobs.sinks import OutputSink
+from kokoro_stream.jobs.store import JobStore
 from kokoro_stream.streaming.pipeline import StreamingSynthesizer
-from kokoro_stream.streaming.prefetch import PrefetchPool
 from kokoro_stream.text.ssml import SSMLError
 
 logger = logging.getLogger(__name__)
@@ -81,7 +68,7 @@ class JobWorker:
             if not chunks:
                 raise ValueError("no speakable text")
             with WavFileWriter(temporary, self.synthesizer.engine.sample_rate) as writer:
-                for audio in self.synthesizer.render(chunks, request.voice, request.speed):
+                for audio in self.synthesizer.render(chunks, request.voice, request.speed, background=True):
                     writer.write_float(audio)
             location = self.sink.publish(temporary, f"{request.job_id}.wav")
             self.metrics.duration.observe(time.perf_counter() - started)
@@ -98,7 +85,17 @@ class JobWorker:
         transient = not isinstance(error, PERMANENT_ERRORS)
         next_attempt = request.attempts + 1
         if transient and next_attempt < self.max_attempts:
-            self.publisher.submit(replace(request, attempts=next_attempt))
+            try:
+                self.publisher.submit(replace(request, attempts=next_attempt))
+            except Exception as submit_error:
+                logger.exception("could not requeue %s", request.job_id)
+                return self._report(
+                    JobStatus(
+                        request.job_id,
+                        JobState.FAILED,
+                        detail=f"{detail}; could not requeue: {submit_error}",
+                    )
+                )
             return self._report(
                 JobStatus(
                     request.job_id,
@@ -112,71 +109,3 @@ class JobWorker:
             except Exception:
                 logger.exception("could not dead-letter %s", request.job_id)
         return self._report(JobStatus(request.job_id, JobState.FAILED, detail=detail))
-
-    def handle_message(self, raw: bytes) -> JobStatus | None:
-        try:
-            request = JobRequest.from_json(raw)
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError):
-            logger.warning("dropping malformed job message")
-            return None
-        return self.process(request)
-
-    def run(self, consumer: Any, stop: threading.Event) -> None:
-        try:
-            while not stop.is_set():
-                message = consumer.poll(1.0)
-                if message is None:
-                    continue
-                if message.error():
-                    logger.error("consumer error: %s", message.error())
-                    continue
-                self.handle_message(message.value())
-                consumer.commit(message=message, asynchronous=False)
-        finally:
-            consumer.close()
-
-
-def main() -> int:
-    configure_logging()
-    settings = Settings.from_env()
-    engine = build_engine(settings)
-    if settings.warmup:
-        voices = engine.voices()
-        voice = settings.default_voice if settings.default_voice in voices else voices[0]
-        logger.info("engine warm-up took %.2f s", warm_up(engine, voice))
-    client_config = parse_client_config(settings.kafka_client_config)
-    metrics = JobMetrics()
-    if settings.worker_metrics_port:
-        metrics.serve(settings.worker_metrics_port)
-    pool = PrefetchPool(settings.prefetch_workers)
-    synthesizer = StreamingSynthesizer(engine, pool, settings)
-    output = Path(settings.output_dir)
-    worker = JobWorker(
-        synthesizer=synthesizer,
-        store=FileJobStore(output / "status"),
-        sink=sink_for(settings.job_output),
-        publisher=KafkaJobPublisher(
-            settings.kafka_bootstrap,
-            settings.kafka_request_topic,
-            settings.kafka_status_topic,
-            dead_letter_topic=settings.kafka_dead_letter_topic,
-            client_config=client_config,
-        ),
-        work_dir=output / "tmp",
-        max_attempts=settings.job_max_attempts,
-        metrics=metrics,
-    )
-    consumer = build_consumer(
-        settings.kafka_bootstrap, settings.kafka_group, settings.kafka_request_topic, client_config
-    )
-    stop = threading.Event()
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
-    logger.info("worker started, topic=%s", settings.kafka_request_topic)
-    worker.run(consumer, stop)
-    pool.shutdown()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

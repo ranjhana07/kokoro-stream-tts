@@ -1,4 +1,3 @@
-import threading
 import wave
 
 import pytest
@@ -21,38 +20,6 @@ class RecordingPublisher:
 
     def publish_status(self, status):
         self.statuses.append(status)
-
-
-class FakeMessage:
-    def __init__(self, value, error=None):
-        self._value = value
-        self._error = error
-
-    def value(self):
-        return self._value
-
-    def error(self):
-        return self._error
-
-
-class FakeConsumer:
-    def __init__(self, messages, stop):
-        self.messages = list(messages)
-        self.committed = []
-        self.closed = False
-        self.stop = stop
-
-    def poll(self, timeout):
-        if not self.messages:
-            self.stop.set()
-            return None
-        return self.messages.pop(0)
-
-    def commit(self, message=None, asynchronous=True):
-        self.committed.append(message)
-
-    def close(self):
-        self.closed = True
 
 
 @pytest.fixture
@@ -101,27 +68,6 @@ def test_empty_text_fails_job(worker):
     status = worker.process(JobRequest(new_job_id(), "   ", "sine_low"))
     assert status.state is JobState.FAILED
     assert "speakable" in status.detail
-
-
-def test_malformed_message_is_dropped(worker):
-    assert worker.handle_message(b"not json") is None
-    assert worker.handle_message(b'{"job_id": "x"}') is None
-    assert worker.publisher.statuses == []
-
-
-def test_run_consumes_commits_and_closes(worker):
-    stop = threading.Event()
-    good = JobRequest(new_job_id(), "Hello from the queue.", "sine_mid")
-    messages = [
-        FakeMessage(b"garbage"),
-        FakeMessage(None, error="broker down"),
-        FakeMessage(good.to_json()),
-    ]
-    consumer = FakeConsumer(messages, stop)
-    worker.run(consumer, stop)
-    assert consumer.closed
-    assert len(consumer.committed) == 2
-    assert worker.store.get(good.job_id).state is JobState.DONE
 
 
 def test_redelivered_finished_job_is_not_synthesized_again(worker, tmp_path):

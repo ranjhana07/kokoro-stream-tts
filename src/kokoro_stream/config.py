@@ -45,8 +45,9 @@ class Settings:
     voices_path: str = "models/voices-v1.0.bin"
     vocab_path: str = "models/config.json"
     phonemizer: str = "auto"
-    providers: tuple[str, ...] = ("CPUExecutionProvider",)
+    providers: tuple[str, ...] = ("auto",)
     intra_op_threads: int = 2
+    gpu_mem_mb: int = 2048
     sample_rate: int = 24000
     default_voice: str = "af_heart"
     first_chunk_chars: int = 60
@@ -57,14 +58,8 @@ class Settings:
     crossfade_ms: int = 60
     trim_silence: bool = True
     chunk_cache_mb: int = 32
-    kafka_bootstrap: str = ""
-    kafka_request_topic: str = "tts.jobs.requests"
-    kafka_status_topic: str = "tts.jobs.status"
-    kafka_dead_letter_topic: str = "tts.jobs.dead"
-    kafka_group: str = "tts-workers"
-    kafka_client_config: str = ""
+    job_workers: int = 1
     job_max_attempts: int = 3
-    worker_metrics_port: int = 9100
     output_dir: str = "output"
     job_output: str = "output/audio"
     api_keys: tuple[str, ...] = ()
@@ -88,8 +83,14 @@ class Settings:
             raise ValueError("FIRST_CHUNK_CHARS must be positive and no larger than MAX_CHUNK_CHARS")
         if self.chunk_cache_mb < 0:
             raise ValueError("CHUNK_CACHE_MB cannot be negative")
+        if self.gpu_mem_mb < 0:
+            raise ValueError("KOKORO_GPU_MEM_MB cannot be negative")
         if self.intra_op_threads < 1:
             raise ValueError("KOKORO_INTRA_OP_THREADS must be at least 1")
+        if self.job_workers < 0:
+            raise ValueError("JOB_WORKERS cannot be negative")
+        if self.job_max_attempts < 1:
+            raise ValueError("JOB_MAX_ATTEMPTS must be at least 1")
         return self
 
     @classmethod
@@ -110,6 +111,7 @@ class Settings:
             phonemizer=env.get("KOKORO_PHONEMIZER", defaults.phonemizer),
             providers=_read_list(env, "KOKORO_PROVIDERS", defaults.providers),
             intra_op_threads=_read_int(env, "KOKORO_INTRA_OP_THREADS", defaults.intra_op_threads),
+            gpu_mem_mb=_read_int(env, "KOKORO_GPU_MEM_MB", defaults.gpu_mem_mb),
             sample_rate=_read_int(env, "SAMPLE_RATE", defaults.sample_rate),
             default_voice=env.get("DEFAULT_VOICE", defaults.default_voice),
             first_chunk_chars=_read_int(env, "FIRST_CHUNK_CHARS", defaults.first_chunk_chars),
@@ -120,14 +122,8 @@ class Settings:
             crossfade_ms=_read_int(env, "CROSSFADE_MS", defaults.crossfade_ms),
             trim_silence=_read_int(env, "TRIM_SILENCE", int(defaults.trim_silence)) != 0,
             chunk_cache_mb=_read_int(env, "CHUNK_CACHE_MB", defaults.chunk_cache_mb),
-            kafka_bootstrap=env.get("KAFKA_BOOTSTRAP", defaults.kafka_bootstrap),
-            kafka_request_topic=env.get("KAFKA_REQUEST_TOPIC", defaults.kafka_request_topic),
-            kafka_status_topic=env.get("KAFKA_STATUS_TOPIC", defaults.kafka_status_topic),
-            kafka_dead_letter_topic=env.get("KAFKA_DEAD_LETTER_TOPIC", defaults.kafka_dead_letter_topic),
-            kafka_group=env.get("KAFKA_GROUP", defaults.kafka_group),
-            kafka_client_config=env.get("KAFKA_CLIENT_CONFIG", defaults.kafka_client_config),
+            job_workers=_read_int(env, "JOB_WORKERS", defaults.job_workers),
             job_max_attempts=_read_int(env, "JOB_MAX_ATTEMPTS", defaults.job_max_attempts),
-            worker_metrics_port=_read_int(env, "WORKER_METRICS_PORT", defaults.worker_metrics_port),
             output_dir=env.get("OUTPUT_DIR", defaults.output_dir),
             job_output=env.get("JOB_OUTPUT", defaults.job_output),
             max_streams=_read_int(env, "MAX_STREAMS", defaults.max_streams),

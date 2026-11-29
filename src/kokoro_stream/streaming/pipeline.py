@@ -78,7 +78,12 @@ class StreamingSynthesizer:
         return audio
 
     def render(
-        self, chunks: list[Chunk], voice: str, speed: float = 1.0, sample_rate: int | None = None
+        self,
+        chunks: list[Chunk],
+        voice: str,
+        speed: float = 1.0,
+        sample_rate: int | None = None,
+        background: bool = False,
     ) -> Iterator[np.ndarray]:
         output_rate = sample_rate or self.engine.sample_rate
         crossfader = Crossfader(output_rate, self.settings.crossfade_ms)
@@ -88,6 +93,7 @@ class StreamingSynthesizer:
             lambda chunk: self.synthesize_chunk(chunk, voice, speed, output_rate),
             depth=self.settings.prefetch_depth,
             head_first=self.settings.prefetch_head_first,
+            background=background,
         )
         try:
             for audio in prefetcher:

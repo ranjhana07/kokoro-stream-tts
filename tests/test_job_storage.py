@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from kokoro_stream.jobs.kafka_io import KafkaJobPublisher
 from kokoro_stream.jobs.models import (
     JobRequest,
     JobState,
@@ -93,31 +92,6 @@ def test_sink_for_requires_bucket():
         sink_for("s3://")
 
 
-class FakeProducer:
-    def __init__(self):
-        self.messages = []
-
-    def produce(self, topic, key=None, value=None, on_delivery=None):
-        self.messages.append((topic, key, value))
-
-    def poll(self, timeout):
-        return 0
-
-    def flush(self, timeout):
-        return 0
-
-
-def test_kafka_publisher_uses_job_id_as_key():
-    producer = FakeProducer()
-    publisher = KafkaJobPublisher("broker:9092", "requests", "status", producer=producer)
-    request = JobRequest(new_job_id(), "Hi.", "af_heart")
-    publisher.submit(request)
-    publisher.publish_status(JobStatus(request.job_id, JobState.QUEUED))
-    assert [message[0] for message in producer.messages] == ["requests", "status"]
-    assert all(message[1] == request.job_id.encode() for message in producer.messages)
-    assert JobRequest.from_json(producer.messages[0][2]) == request
-
-
 def test_request_attempts_default_and_round_trip():
     request = JobRequest(new_job_id(), "Hi.", "v")
     assert request.attempts == 0
@@ -125,15 +99,3 @@ def test_request_attempts_default_and_round_trip():
     assert JobRequest.from_json(retried.to_json()).attempts == 2
     legacy = json.dumps({"job_id": request.job_id, "text": "Hi.", "voice": "v"})
     assert JobRequest.from_json(legacy).attempts == 0
-
-
-def test_client_config_is_parsed_from_json():
-    from kokoro_stream.jobs.kafka_io import parse_client_config
-
-    assert parse_client_config("") == {}
-    assert parse_client_config('{"security.protocol": "SASL_SSL", "sasl.mechanisms": "PLAIN"}') == {
-        "security.protocol": "SASL_SSL",
-        "sasl.mechanisms": "PLAIN",
-    }
-    with pytest.raises(ValueError):
-        parse_client_config("[1, 2]")

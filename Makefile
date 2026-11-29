@@ -2,7 +2,7 @@ PYTHON ?= python
 IMAGE ?= kokoro-stream-tts
 MODEL_DIR ?= models
 
-.PHONY: install test compile run worker loadtest bench report docker-build up down clean
+.PHONY: install test compile run loadtest bench report docker-build up down clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev,serve]"
@@ -15,9 +15,6 @@ compile:
 
 run:
 	KOKORO_ENGINE=sine $(PYTHON) -m flask --app kokoro_stream.wsgi run --port 8000
-
-worker:
-	$(PYTHON) -m kokoro_stream.jobs.worker
 
 loadtest:
 	$(PYTHON) -m kokoro_stream.loadtest --streams 25

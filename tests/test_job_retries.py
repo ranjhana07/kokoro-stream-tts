@@ -1,8 +1,5 @@
-import json
-
 import numpy as np
 
-from kokoro_stream.jobs.kafka_io import KafkaJobPublisher
 from kokoro_stream.jobs.models import JobRequest, JobState, new_job_id
 from kokoro_stream.jobs.sinks import LocalSink
 from kokoro_stream.jobs.store import FileJobStore
@@ -97,30 +94,6 @@ def test_permanent_errors_are_not_retried(tmp_path, pool, settings):
     assert status.state is JobState.FAILED
     assert publisher.requests == []
     assert publisher.dead == []
-
-
-class FakeProducer:
-    def __init__(self):
-        self.messages = []
-
-    def produce(self, topic, key=None, value=None, on_delivery=None):
-        self.messages.append((topic, key, value))
-
-    def poll(self, timeout):
-        return 0
-
-
-def test_kafka_dead_letter_carries_failure_reason():
-    producer = FakeProducer()
-    publisher = KafkaJobPublisher("b:9092", "req", "status", producer=producer, dead_letter_topic="dead")
-    request = JobRequest(new_job_id(), "Hi.", "v", attempts=2)
-    publisher.dead_letter(request, "ConnectionError: gone")
-    topic, key, value = producer.messages[0]
-    assert topic == "dead"
-    assert key == request.job_id.encode()
-    payload = json.loads(value)
-    assert payload["failure"] == "ConnectionError: gone"
-    assert payload["attempts"] == 2
 
 
 def test_worker_metrics_count_outcomes(tmp_path, pool, settings):
