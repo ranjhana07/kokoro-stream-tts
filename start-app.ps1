@@ -27,5 +27,16 @@ foreach ($name in $defaults.Keys) {
 }
 $env:PYTHONIOENCODING = "utf-8"
 
+# An older server still holding the port would keep answering the browser with old code.
+$holder = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($holder) {
+    $old = Get-Process -Id $holder.OwningProcess -ErrorAction SilentlyContinue
+    Write-Host "Port $Port is already in use by $($old.ProcessName) (started $($old.StartTime))." -ForegroundColor Yellow
+    Write-Host "That older server would keep answering your browser. Stop it with:" -ForegroundColor Yellow
+    Write-Host "  Stop-Process -Id $($holder.OwningProcess) -Force" -ForegroundColor Yellow
+    Write-Host "then run this script again, or pick another port: .\start-app.ps1 -Port 8001" -ForegroundColor Yellow
+    exit 1
+}
+
 Write-Host "Starting on http://localhost:$Port  (first start takes ~30 s while models load; Ctrl+C to stop)" -ForegroundColor Green
 & $python -m flask --app kokoro_stream.wsgi run --host 127.0.0.1 --port $Port --with-threads
