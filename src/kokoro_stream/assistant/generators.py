@@ -15,6 +15,7 @@ from typing import Any, Iterator, Protocol, Sequence
 import requests
 
 from kokoro_stream.assistant.config import AssistantSettings
+from kokoro_stream.assistant.net import local_session
 from kokoro_stream.assistant.retrieval import SearchHit, tokenize
 
 logger = logging.getLogger(__name__)
@@ -269,7 +270,8 @@ class OllamaGenerator:
         self.num_ctx = settings.ollama_num_ctx
         self.max_tokens = settings.max_tokens
         self.timeout = settings.llm_timeout
-        self._session = session or requests.Session()
+        self._session = session or local_session(self.url)
+        self.last_error = ""
 
     def warm_up(self) -> None:
         """Load the model into memory so the first question doesn't pay for loading it."""
@@ -354,15 +356,21 @@ class OllamaGenerator:
         return f"Ollama returned {response.status_code}: {detail}"
 
     def available(self) -> bool:
-        """True when Ollama answers and has the configured model pulled."""
+        """True when Ollama answers and has the configured model pulled. The reason for a False
+        is kept in `last_error`, so offline mode can say why."""
         try:
-            response = self._session.get(f"{self.url}/api/tags", timeout=1.0)
+            response = self._session.get(f"{self.url}/api/tags", timeout=3.0)
             response.raise_for_status()
             names = {entry.get("name", "") for entry in response.json().get("models", [])}
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError) as error:
+            self.last_error = f"Ollama did not answer at {self.url} ({type(error).__name__}: {error})"
             return False
         wanted = self.model if ":" in self.model else f"{self.model}:latest"
-        return self.model in names or wanted in names
+        if self.model in names or wanted in names:
+            self.last_error = ""
+            return True
+        self.last_error = f"Ollama is running but has no {self.model} (run: ollama pull {self.model})"
+        return False
 
 
 def build_generator(settings: AssistantSettings) -> AnswerGenerator:
@@ -379,8 +387,10 @@ def build_generator(settings: AssistantSettings) -> AnswerGenerator:
         return ollama
     if importlib.util.find_spec("anthropic") is not None and anthropic_credentials_present():
         return ClaudeGenerator(settings)
-    logger.info(
-        "neither Ollama with %s nor Anthropic credentials were found, the assistant answers extractively",
-        settings.ollama_model,
+    logger.warning(
+        "offline mode: %s; no Anthropic credentials either. Answers quote the docs until Ollama is found.",
+        ollama.last_error or f"Ollama with {settings.ollama_model} was not found",
     )
-    return ExtractiveGenerator()
+    offline = ExtractiveGenerator()
+    offline.reason = ollama.last_error
+    return offline

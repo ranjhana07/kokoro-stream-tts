@@ -122,7 +122,15 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
   }
 
   function modelChip(llm, model, local) {
-    if (llm === "extractive") return { text: "Offline mode · quoting the document", kind: "warn", title: "No language model is available, so sections quote the most relevant passages." };
+    if (llm === "extractive") {
+      // Why the model wasn't found (from the server), e.g. "Ollama did not answer at ...".
+      const reason = state.config?.offline_reason;
+      return {
+        text: "Offline mode · quoting the document",
+        kind: "warn",
+        title: `No language model is available, so sections quote the most relevant passages.${reason ? ` Reason: ${reason}.` : ""} The app keeps checking and switches by itself once Ollama answers.`,
+      };
+    }
     if (local ?? isLocal(llm)) return { text: `${model} · runs locally`, kind: "local", title: `Analyzed by ${model} on this machine. The document does not leave it.` };
     return { text: `${model} · Anthropic`, kind: "remote", title: `The document is sent to ${model} (Anthropic) for analysis.` };
   }

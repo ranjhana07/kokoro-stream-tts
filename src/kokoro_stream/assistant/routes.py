@@ -212,6 +212,7 @@ def register_assistant(
             upload_types=supported_upload_suffixes(),
             briefing_sections=list(SECTION_KEYS),
             project_llm=llm_info(),
+            offline_reason=getattr(pipeline.generator, "reason", "") if pipeline.generator.name == "extractive" else "",
         )
 
     def parse_turn() -> tuple[str, str, float, list[dict[str, str]]]:
