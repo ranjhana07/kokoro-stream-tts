@@ -879,7 +879,8 @@ class BriefingWriter:
         started = time.perf_counter()
         first_token_ms = None
         timings: dict[str, float] = {}
-        yield self._start_event(cached.get("llm", "extractive"), cached.get("model", "extractive"))
+        # cached: the page speaks the summary only for a freshly written briefing.
+        yield {**self._start_event(cached.get("llm", "extractive"), cached.get("model", "extractive")), "cached": True}
         for section in SECTIONS:
             section_started = time.perf_counter()
             # Cleaned again on replay, so briefings stored before a cleanup fix read correctly.

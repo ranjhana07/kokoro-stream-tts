@@ -190,3 +190,17 @@ def test_empty_titles_go_but_headings_stay():
 
     assert finalize_section_text("- Ownership:\n- Platform Engineering:\n- Platform Engineering:", "workflow") == NOT_COVERED
     assert finalize_section_text("Local:\n- make up", "setup") == "Local:\n- make up"
+
+
+def test_saved_briefings_say_they_are_cached(tmp_path):
+    from kokoro_stream.assistant.briefing import BriefingWriter
+    from kokoro_stream.assistant.config import AssistantSettings
+    from kokoro_stream.assistant.projects import ProjectStore
+
+    store = ProjectStore(tmp_path, settings=AssistantSettings(search="bm25"))
+    project = store.create("# Orders\n\nThe order service takes orders and stores them in Postgres.")["project_id"]
+    writer = BriefingWriter(store, lambda: None)
+    first = list(writer.run(project))
+    assert first[0]["type"] == "start" and not first[0].get("cached")  # freshly written: speak it
+    again = list(writer.run(project))
+    assert again[0]["cached"] is True  # replayed: stay quiet
