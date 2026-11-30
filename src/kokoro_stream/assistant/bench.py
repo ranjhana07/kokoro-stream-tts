@@ -3,12 +3,19 @@
 Every question is a real POST /v1/assistant/ask. Time to first audio is measured when the first
 audio event arrives at the client, so it includes retrieval, the LLM, synthesis and the network.
 Raw rows are written to JSON so any number you quote can be traced back to a run.
+
+With --doc FILE the document is uploaded as a project first (as the portal does) and every
+question is asked about it, at POST /v1/projects/<id>/ask. The table shows the client's view
+(what a user hears) next to the server's own stage timings, the same values /metrics records.
+
+    python -m kokoro_stream.assistant.bench --doc sample.md --concurrency 1,5,10,25
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -19,6 +26,15 @@ import requests
 
 from kokoro_stream.assistant.metrics import percentile
 from kokoro_stream.bench import hostinfo
+
+# Asked about an uploaded document (--doc): general enough for any project document.
+PROJECT_QUESTIONS = (
+    "What does this project do, in two sentences?",
+    "What are the main components?",
+    "How do I get it running?",
+    "What are the biggest risks?",
+    "What should I read first?",
+)
 
 DEFAULT_QUESTIONS = (
     "How do I run the service locally?",
@@ -64,11 +80,14 @@ def read_events(lines: Iterable[bytes], started: float, sample: TurnSample) -> N
     sample.total_ms = round((time.perf_counter() - started) * 1000, 1)
 
 
-def ask_once(session: requests.Session, url: str, question: str, concurrency: int, headers: dict[str, str], timeout: float) -> TurnSample:
+def ask_once(
+    session: requests.Session, url: str, question: str, concurrency: int, headers: dict[str, str], timeout: float,
+    path: str = "/v1/assistant/ask",
+) -> TurnSample:
     sample = TurnSample(concurrency, question, 0)
     started = time.perf_counter()
     try:
-        with session.post(f"{url}/v1/assistant/ask", json={"question": question}, headers=headers, stream=True, timeout=timeout) as response:
+        with session.post(f"{url}{path}", json={"question": question}, headers=headers, stream=True, timeout=timeout) as response:
             sample.status = response.status_code
             if response.status_code != 200:
                 sample.error = response.text[:200]
@@ -79,14 +98,17 @@ def ask_once(session: requests.Session, url: str, question: str, concurrency: in
     return sample
 
 
-def run_level(url: str, concurrency: int, questions: Sequence[str], headers: dict[str, str], timeout: float) -> list[TurnSample]:
+def run_level(
+    url: str, concurrency: int, questions: Sequence[str], headers: dict[str, str], timeout: float,
+    path: str = "/v1/assistant/ask",
+) -> list[TurnSample]:
     barrier = threading.Barrier(concurrency)
     results: list[TurnSample | None] = [None] * concurrency
 
     def worker(index: int) -> None:
         session = requests.Session()
         barrier.wait()
-        results[index] = ask_once(session, url, questions[index % len(questions)], concurrency, headers, timeout)
+        results[index] = ask_once(session, url, questions[index % len(questions)], concurrency, headers, timeout, path)
 
     threads = [threading.Thread(target=worker, args=(index,)) for index in range(concurrency)]
     for thread in threads:
@@ -101,6 +123,14 @@ def summarize(samples: Sequence[TurnSample]) -> dict[str, Any]:
     audio = [sample.first_audio_ms for sample in ok]
     tokens = [sample.first_token_ms for sample in ok if sample.first_token_ms is not None]
     totals = [sample.total_ms for sample in ok]
+
+    def server_values(stage: str) -> list[float]:
+        return [sample.server[stage] for sample in ok if sample.server and sample.server.get(stage) is not None]
+
+    def server(stage: str) -> float | None:
+        return percentile(server_values(stage), 0.5)
+
+    first_audio = server_values("first_audio_ms")
     return {
         "requests": len(samples),
         "ok": len(ok),
@@ -110,6 +140,11 @@ def summarize(samples: Sequence[TurnSample]) -> dict[str, Any]:
         "first_audio_max_ms": max(audio) if audio else None,
         "first_token_p50_ms": percentile(tokens, 0.5),
         "total_p50_ms": percentile(totals, 0.5),
+        # The server's own stage timings for the same turns (what /metrics records).
+        "server_retrieval_p50_ms": server("retrieval_ms"),
+        "server_llm_first_token_p50_ms": server("llm_first_token_ms"),
+        "server_first_audio_p50_ms": server("first_audio_ms"),
+        "server_first_audio_mean_ms": round(sum(first_audio) / len(first_audio), 1) if first_audio else None,
         "llm": sorted({sample.llm for sample in ok if sample.llm}),
     }
 
@@ -128,7 +163,41 @@ def format_table(summaries: dict[int, dict[str, Any]]) -> str:
             f"{cell(summary['first_audio_p95_ms'])} | {cell(summary['first_audio_max_ms'])} | "
             f"{cell(summary['first_token_p50_ms'])} | {cell(summary['total_p50_ms'])} |"
         )
+    lines += [
+        "",
+        "Server side, same turns. The last two columns should agree: one from the turns' own",
+        "records, one read from /metrics before and after the level.",
+        "| concurrent | retrieval p50 | LLM first token p50 | first audio p50 | first audio mean | /metrics first audio mean |",
+        "|---:|---:|---:|---:|---:|---:|",
+    ]
+    for concurrency, summary in summaries.items():
+        lines.append(
+            f"| {concurrency} | {cell(summary.get('server_retrieval_p50_ms'))} | "
+            f"{cell(summary.get('server_llm_first_token_p50_ms'))} | {cell(summary.get('server_first_audio_p50_ms'))} | "
+            f"{cell(summary.get('server_first_audio_mean_ms'))} | {cell(summary.get('prometheus_first_audio_mean_ms'))} |"
+        )
     return "\n".join(lines)
+
+
+PROMETHEUS_STAGE = re.compile(r'^assistant_stage_seconds_(sum|count)\{stage="([a-z_]+)"\} ([0-9.eE+-]+)$', re.MULTILINE)
+
+
+def scrape_stages(url: str, headers: dict[str, str]) -> dict[tuple[str, str], float] | None:
+    """Sums and counts of the assistant stage histograms from /metrics, or None if unreadable."""
+    try:
+        text = requests.get(f"{url}/metrics", headers=headers, timeout=10).text
+    except requests.RequestException:
+        return None
+    return {(stage, kind): float(value) for kind, stage, value in PROMETHEUS_STAGE.findall(text)}
+
+
+def prometheus_mean_ms(before: dict | None, after: dict | None, stage: str) -> float | None:
+    """Mean of one stage over the turns between two scrapes, as /metrics reports it."""
+    if not before or not after:
+        return None
+    count = after.get((stage, "count"), 0) - before.get((stage, "count"), 0)
+    total = after.get((stage, "sum"), 0) - before.get((stage, "sum"), 0)
+    return round(total / count * 1000, 1) if count > 0 else None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -137,32 +206,51 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--concurrency", default="1,5,10,25", help="comma separated concurrency levels")
     parser.add_argument("--rounds", type=int, default=1, help="repetitions of each level")
     parser.add_argument("--questions", type=Path, help="text file with one question per line")
+    parser.add_argument("--doc", type=Path, help="upload this document (.txt, .md, .pdf, .docx) and ask about it")
+    parser.add_argument("--project", default="", help="ask about an existing project id instead")
+    parser.add_argument("--warmup", type=int, default=2, help="unmeasured questions first, so model loading is not counted")
     parser.add_argument("--api-key", default="")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--json", type=Path, help="write the host description, summaries and raw rows here")
     args = parser.parse_args(argv)
 
-    questions = (
-        [line.strip() for line in args.questions.read_text(encoding="utf-8").splitlines() if line.strip()]
-        if args.questions
-        else list(DEFAULT_QUESTIONS)
-    )
     levels = [int(part) for part in args.concurrency.split(",") if part.strip()]
     headers = {"X-API-Key": args.api_key} if args.api_key else {}
     config = requests.get(f"{args.url}/v1/assistant/config", headers=headers, timeout=10).json()
+    project = args.project
+    if args.doc:
+        with args.doc.open("rb") as handle:
+            created = requests.post(
+                f"{args.url}/v1/projects", files={"file": (args.doc.name, handle)}, headers=headers, timeout=60
+            )
+        created.raise_for_status()
+        project = created.json()["project_id"]
+        print(f"uploaded {args.doc.name} as project {project} ({created.json().get('words')} words)", flush=True)
+    path = f"/v1/projects/{project}/ask" if project else "/v1/assistant/ask"
+    questions = (
+        [line.strip() for line in args.questions.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if args.questions
+        else list(PROJECT_QUESTIONS if project else DEFAULT_QUESTIONS)
+    )
+    for index in range(args.warmup):
+        ask_once(requests.Session(), args.url, questions[index % len(questions)], 0, headers, args.timeout, path)
 
     samples: list[TurnSample] = []
     summaries: dict[int, dict[str, Any]] = {}
     for level in levels:
         level_samples: list[TurnSample] = []
+        before = scrape_stages(args.url, headers)
         for _ in range(args.rounds):
-            level_samples.extend(run_level(args.url, level, questions, headers, args.timeout))
+            level_samples.extend(run_level(args.url, level, questions, headers, args.timeout, path))
+        after = scrape_stages(args.url, headers)
         samples.extend(level_samples)
         summaries[level] = summarize(level_samples)
+        summaries[level]["prometheus_first_audio_mean_ms"] = prometheus_mean_ms(before, after, "first_audio")
         print(f"concurrency {level}: {summaries[level]['ok']}/{summaries[level]['requests']} ok", flush=True)
 
     print()
     print(f"Assistant: {config.get('llm')} ({config.get('model')}), engine {config.get('engine')}")
+    print(f"Asked about: {args.doc.name if args.doc else project or 'the app docs'}")
     print(format_table(summaries))
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -172,6 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "host": hostinfo.collect(),
                     "assistant": config,
                     "arguments": {key: str(value) for key, value in vars(args).items() if key != "api_key"},
+                    "project": project or None,
                     "summaries": summaries,
                     "rows": [asdict(sample) for sample in samples],
                 },
