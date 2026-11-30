@@ -107,10 +107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         rows = run_concurrency(url, prompts[prompt_name], prompt_name, counts, args.rounds, args.voice, args.unique_text)
         return rows, summarize_concurrency(rows)
 
-    if args.url:
-        # Measure the server that is already running (its GPU, its /metrics), instead of
-        # loading a second copy of the model in this process.
-        url = args.url.rstrip("/")
+    def measured(url: str) -> tuple[list[dict], dict, dict]:
+        """Run against url, with the server's own /metrics read before and after."""
         before = scrape_ttfa(url)
         rows, summary = run(url)
         after = scrape_ttfa(url)
@@ -119,19 +117,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "streams": int(after[1] - before[1]),
                 "ttfa_mean_ms": round((after[0] - before[0]) / (after[1] - before[1]) * 1000, 1),
             }
-        recorded_settings = {"external_url": url, "server": server_info(url)}
+        return rows, summary, server_info(url)
+
+    if args.url:
+        # Measure the server that is already running (its GPU, its /metrics), instead of
+        # loading a second copy of the model in this process.
+        url = args.url.rstrip("/")
+        rows, summary, server = measured(url)
+        recorded_settings = {"external_url": url, "server": server}
+        setup = f"running app at {url}"
     else:
         with running_service(settings) as url:
-            rows, summary = run(url)
-        recorded_settings = dataclasses.asdict(settings)
+            rows, summary, server = measured(url)
+        recorded_settings = {**dataclasses.asdict(settings), "server": server}
+        setup = (
+            f"standalone server, current code: {settings.prefetch_workers} workers, "
+            f"{settings.gpu_concurrency} GPU slots, chunk cache {'on' if settings.chunk_cache_mb else 'off'}"
+        )
     arguments = {key: str(value) for key, value in vars(args).items()}
     arguments["priority_raised"] = str(priority_raised)
     json_path, csv_path = write_results(args.out_dir, args.name, rows, summary, recorded_settings, arguments)
     if args.scenario == "concurrency":
-        print_concurrency(summary)
+        print_concurrency(summary, server, setup, names[0], args.unique_text, args.rounds)
     else:
         print(json.dumps(summary, indent=2))
-    print(f"wrote {json_path} and {csv_path}", file=sys.stderr)
+    print(f"\nResults saved: {json_path} and {csv_path}")
     return 0
 
 
@@ -154,26 +164,59 @@ def server_info(url: str) -> dict:
         return {}
 
 
-def print_concurrency(summary: dict) -> None:
-    def ms(value: float) -> str:
-        return f"{value:.0f} ms"
+def print_concurrency(
+    summary: dict, server: dict, setup: str, prompt: str, unique: bool, rounds: int
+) -> None:
+    """The concurrency results as a boxed table, with a verdict per level."""
 
-    print("| concurrent streams | errors | first audio p50 | first audio p95 | first audio max | real-time factor (mean) |")
-    print("|---:|---:|---:|---:|---:|---:|")
+    def seconds(value: float) -> str:
+        return f"{value / 1000:.2f} s"
+
+    headers = ["Streams", "OK", "First audio p50", "p95", "Slowest", "Speed (RTF)", "Verdict"]
+    rows = []
     for streams, stats in summary.items():
         if not streams.isdigit():
             continue
+        ok = stats["streams"] - stats["errors"]
+        rtf = stats["rtf_mean"]
+        verdict = "keeps up" if rtf < 1 and stats["errors"] == 0 else ("falls behind" if rtf >= 1 else "errors")
+        rows.append([
+            streams, f"{ok}/{stats['streams']}", seconds(stats["ttfa_p50_ms"]), seconds(stats["ttfa_p95_ms"]),
+            seconds(stats["ttfa_max_ms"]), f"{rtf:.2f}", verdict,
+        ])
+    widths = [max(len(headers[i]), *(len(row[i]) for row in rows)) for i in range(len(headers))]
+
+    def line(left: str, mid: str, right: str) -> str:
+        return left + mid.join("─" * (width + 2) for width in widths) + right
+
+    def cells(values: list[str]) -> str:
+        return "│" + "│".join(
+            f" {value:<{width}} " if index in (0, 6) else f" {value:>{width}} "
+            for index, (value, width) in enumerate(zip(values, widths))
+        ) + "│"
+
+    device = server.get("device", "?")
+    print()
+    print("  STREAMING TEXT-TO-SPEECH, CONCURRENT STREAMS (no LLM)")
+    print(f"  Engine: {server.get('engine', '?')} on {device.upper()}  ·  {setup}")
+    print(f"  Text: '{prompt}' prompt{', different text per stream (no cache hits)' if unique else ''}  ·  {rounds} round(s) per level")
+    print(line("┌", "┬", "┐"))
+    print(cells(headers))
+    print(line("├", "┼", "┤"))
+    for row in rows:
+        print(cells(row))
+    print(line("└", "┴", "┘"))
+    metrics = summary.get("server_metrics")
+    if metrics:
         print(
-            f"| {streams} | {stats['errors']}/{stats['streams']} | {ms(stats['ttfa_p50_ms'])} | {ms(stats['ttfa_p95_ms'])} | "
-            f"{ms(stats['ttfa_max_ms'])} | {stats['rtf_mean']:.2f} |"
+            f"  /metrics check: server recorded {metrics['streams']} streams, mean first audio "
+            f"{metrics['ttfa_mean_ms'] / 1000:.2f} s (tts_time_to_first_audio_seconds)"
         )
-    server = summary.get("server_metrics")
-    if server:
-        print(
-            f"\n/metrics check: the server recorded {server['streams']} streams, mean time to first audio "
-            f"{server['ttfa_mean_ms']:.0f} ms (tts_time_to_first_audio_seconds)."
-        )
-    print("Real-time factor = synthesis time / audio length; below 1.00 means audio is made faster than it plays.")
+    overflow = server.get("cpu_overflow_chunks")
+    if overflow is not None:
+        print(f"  GPU out-of-memory fallbacks since the server started: {overflow} chunks ran on the CPU")
+    print("  First audio = time until the first sound arrives at the client.")
+    print("  Speed (RTF) = synthesis time / audio length: below 1.00, audio is made faster than it plays.")
 
 
 if __name__ == "__main__":
