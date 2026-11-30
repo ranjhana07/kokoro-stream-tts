@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from dataclasses import replace
@@ -35,7 +36,10 @@ from kokoro_stream.service.limits import ReleasingIterator, StreamLimiter
 from kokoro_stream.service.metrics import Metrics
 from kokoro_stream.streaming.pipeline import StreamingSynthesizer
 
+logger = logging.getLogger(__name__)
+
 NDJSON = "application/x-ndjson"
+LLM_RECHECK_SECONDS = 15.0  # how often an app in offline mode looks for Ollama again
 PUBLIC_ENDPOINTS = frozenset({"assistant.index", "assistant.chat", "assistant.static"})
 MAX_HISTORY_CHARS = 4000
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -136,6 +140,32 @@ def register_assistant(
     blueprint = Blueprint(
         "assistant", __name__, static_folder="static", static_url_path="/assistant/static"
     )
+
+    # Started before Ollama was up (common right after Windows starts)? Keep looking, so the app
+    # switches from offline mode to the local model by itself instead of needing a restart.
+    can_recover = generator is None and chat_llm is None and settings.llm == "auto"
+    recheck_state = {"next": 0.0}
+    recheck_lock = threading.Lock()
+
+    @blueprint.before_request
+    def recheck_llm() -> None:
+        if not can_recover or pipeline.generator.name != "extractive":
+            return
+        now = time.monotonic()
+        with recheck_lock:
+            if now < recheck_state["next"]:
+                return
+            recheck_state["next"] = now + LLM_RECHECK_SECONDS
+        found = build_generator(settings)
+        if found.name == "extractive":
+            return
+        logger.info("found %s (%s); leaving offline mode", found.name, found.model)
+        pipeline.generator = found
+        projects.llm = chat_llm_for(found.name, settings)
+        projects.diagram_llm = diagram_llm_for(found.name, settings)
+        found_warm_up = getattr(found, "warm_up", None)
+        if callable(found_warm_up):
+            threading.Thread(target=found_warm_up, name="assistant-llm-warmup", daemon=True).start()
 
     @blueprint.errorhandler(AssistantRequestError)
     def bad_request(error: AssistantRequestError):
