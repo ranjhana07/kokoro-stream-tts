@@ -54,7 +54,8 @@ def ttfa_table(document: dict[str, Any]) -> str:
 
 def concurrency_table(document: dict[str, Any]) -> str:
     rows = []
-    for streams, stats in sorted(document["summary"].items(), key=lambda item: int(item[0])):
+    levels = {key: value for key, value in document["summary"].items() if key.isdigit()}  # skips "server_metrics"
+    for streams, stats in sorted(levels.items(), key=lambda item: int(item[0])):
         rows.append(
             [
                 streams,

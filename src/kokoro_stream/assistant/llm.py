@@ -17,6 +17,7 @@ import requests
 
 from kokoro_stream.assistant.config import AssistantSettings
 from kokoro_stream.assistant.generators import LLMUnavailable
+from kokoro_stream.assistant.net import local_session
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class OllamaChat:
         # The same num_ctx as every other request, or Ollama reloads the model.
         self.context_tokens = settings.ollama_num_ctx
         self.timeout = settings.llm_timeout
-        self._session = session or requests.Session()
+        self._session = session or local_session(self.url)
         self.last_usage: dict[str, Any] = {}
 
     def _chat(

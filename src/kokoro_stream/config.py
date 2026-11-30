@@ -48,6 +48,8 @@ class Settings:
     providers: tuple[str, ...] = ("auto",)
     intra_op_threads: int = 2
     gpu_mem_mb: int = 2048
+    # Kokoro chunks run on the GPU at once; more queue for a slot instead of spilling to the CPU.
+    gpu_concurrency: int = 2
     sample_rate: int = 24000
     default_voice: str = "af_heart"
     first_chunk_chars: int = 60
@@ -83,6 +85,8 @@ class Settings:
             raise ValueError("FIRST_CHUNK_CHARS must be positive and no larger than MAX_CHUNK_CHARS")
         if self.chunk_cache_mb < 0:
             raise ValueError("CHUNK_CACHE_MB cannot be negative")
+        if self.gpu_concurrency < 1:
+            raise ValueError("KOKORO_GPU_CONCURRENCY must be at least 1")
         if self.gpu_mem_mb < 0:
             raise ValueError("KOKORO_GPU_MEM_MB cannot be negative")
         if self.intra_op_threads < 1:
@@ -112,6 +116,7 @@ class Settings:
             providers=_read_list(env, "KOKORO_PROVIDERS", defaults.providers),
             intra_op_threads=_read_int(env, "KOKORO_INTRA_OP_THREADS", defaults.intra_op_threads),
             gpu_mem_mb=_read_int(env, "KOKORO_GPU_MEM_MB", defaults.gpu_mem_mb),
+            gpu_concurrency=_read_int(env, "KOKORO_GPU_CONCURRENCY", defaults.gpu_concurrency),
             sample_rate=_read_int(env, "SAMPLE_RATE", defaults.sample_rate),
             default_voice=env.get("DEFAULT_VOICE", defaults.default_voice),
             first_chunk_chars=_read_int(env, "FIRST_CHUNK_CHARS", defaults.first_chunk_chars),

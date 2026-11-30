@@ -18,6 +18,7 @@ from typing import Protocol, Sequence
 
 import numpy as np
 import requests
+from kokoro_stream.assistant.net import local_session
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ class OllamaEmbedder:
         self.query_timeout = query_timeout
         self.build_timeout = build_timeout
         self.document_prefix, self.query_prefix = _prefixes(model)
-        self._session = session or requests.Session()
+        self._session = session or local_session(self.url)
         # Repeated questions (suggested ones, retries, the load test) skip the embedding call.
         self.query_cache = query_cache
         self._queries: OrderedDict[str, np.ndarray] = OrderedDict()

@@ -4,7 +4,7 @@
 // diagram and a project-scoped voice chat. Hash routes: #/, #/analyze, #/project/<id>[/diagram|/ask].
 (function () {
   const OA = window.OA;
-  const { api, errorText, readNdjson, escapeHtml, formatSeconds, player, announce } = OA;
+  const { api, errorText, readNdjson, escapeHtml, player, announce } = OA;
   const $ = (id) => document.getElementById(id);
 
   // A clearly fictional document for demos ("Try a sample").
@@ -122,7 +122,15 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
   }
 
   function modelChip(llm, model, local) {
-    if (llm === "extractive") return { text: "Offline mode · quoting the document", kind: "warn", title: "No language model is available, so sections quote the most relevant passages." };
+    if (llm === "extractive") {
+      // Why the model wasn't found (from the server), e.g. "Ollama did not answer at ...".
+      const reason = state.config?.offline_reason;
+      return {
+        text: "Offline mode · quoting the document",
+        kind: "warn",
+        title: `No language model is available, so sections quote the most relevant passages.${reason ? ` Reason: ${reason}.` : ""} The app keeps checking and switches by itself once Ollama answers.`,
+      };
+    }
     if (local ?? isLocal(llm)) return { text: `${model} · runs locally`, kind: "local", title: `Analyzed by ${model} on this machine. The document does not leave it.` };
     return { text: `${model} · Anthropic`, kind: "remote", title: `The document is sent to ${model} (Anthropic) for analysis.` };
   }
@@ -246,6 +254,8 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
 
   async function submitDoc(event) {
     event.preventDefault();
+    // This click is what lets the browser play sound, so the summary can be spoken as it arrives.
+    if (speakSummaryEnabled()) player.unlock();
     showFormError("");
     const title = $("doc-title").value.trim();
     const max = state.config?.max_doc_chars;
@@ -487,7 +497,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     if (!card) return;
     const st = sectionState(section);
     card.dataset.state = st;
-    const label = st === "done" && section.ms != null ? formatSeconds(section.ms) : STATE_LABELS[st];
+    const label = STATE_LABELS[st];
     card.querySelector(".sec-state").textContent = label;
     const body = card.querySelector(".sec-body");
     if (section.text) body.innerHTML = renderRich(section.key, section.text);
@@ -511,10 +521,9 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     bar.hidden = false;
     bar.querySelector(".bar span").style.width = `${(done / total) * 100}%`;
     const streaming = Boolean(state.briefingController);
-    const m = state.briefingMetrics;
+    // Timings go to /metrics, not to the reader.
     let text;
     if (streaming) text = `Writing the briefing · ${done} of ${total} sections`;
-    else if (m) text = `Briefing ready · first words in ${formatSeconds(m.first_token_ms)} · all sections in ${formatSeconds(m.total_ms)}${m.map_reduce ? " · long document, read in parts" : ""}`;
     else text = done === total ? "Briefing ready" : `${done} of ${total} sections`;
     bar.querySelector(".progress-text").textContent = text;
     bar.classList.toggle("running", streaming);
@@ -561,6 +570,8 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
             buildSections(event.sections.map((s) => ({ key: s.key, title: s.title })));
             sections = byKey();
             if (event.model) setModelChip(event.llm, event.model);
+            // A fresh briefing speaks its summary while it is written; a saved one stays quiet.
+            if (!event.cached && speakSummaryEnabled()) startLiveSummary();
             break;
           case "section": {
             const s = sections.get(event.key);
@@ -570,6 +581,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
           case "token": {
             const s = sections.get(event.key);
             if (s) { s.state = "streaming"; s.text += event.text; repaint(s); }
+            if (event.key === "summary" && s) feedLiveSummary(s.text, false);
             break;
           }
           case "section_done": {
@@ -579,6 +591,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
               if (typeof event.text === "string") s.text = event.text;
               s.state = "done"; s.ms = event.ms; repaint(s); briefingProgress();
             }
+            if (event.key === "summary" && s) feedLiveSummary(s.text, true);
             break;
           }
           case "notice":
@@ -701,6 +714,64 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     if (stoppedByOther || finished) stopListening();
   });
 
+  // -------------------------------------------------------------------------
+  // Speaking the summary while it is written: each finished sentence goes to the voice as soon as
+  // it exists, one request at a time so the audio stays in order; while one sentence plays, the
+  // next is already being synthesized, so playback is continuous.
+  // -------------------------------------------------------------------------
+  const SPEAK_SUMMARY_KEY = "speak-summary";
+  const SENTENCE_END = /[.!?](?=\s+["'(\[]?[A-Z0-9])/g;
+
+  function speakSummaryEnabled() {
+    return localStorage.getItem(SPEAK_SUMMARY_KEY) !== "off";
+  }
+
+  function startLiveSummary() {
+    stopListening();
+    if (!player.running) return; // no click on the page yet, so the browser would block sound
+    const listen = { controller: new AbortController(), streamDone: false, live: true, queue: [], spoken: 0, finished: false, wake: null };
+    state.listen = listen;
+    setListenButton(true);
+    runLiveQueue(listen);
+  }
+
+  function feedLiveSummary(text, final) {
+    const listen = state.listen;
+    if (!listen || !listen.live || listen.finished) return;
+    let cut = listen.spoken;
+    if (final) {
+      cut = text.length;
+      listen.finished = true;
+    } else {
+      SENTENCE_END.lastIndex = listen.spoken;
+      for (let m; (m = SENTENCE_END.exec(text)); ) cut = m.index + 1;
+    }
+    const piece = plainSpeech(text.slice(listen.spoken, cut));
+    listen.spoken = cut;
+    if (piece && !/^not covered in the document\.?$/i.test(piece)) listen.queue.push(piece);
+    listen.wake?.();
+  }
+
+  async function runLiveQueue(listen) {
+    try {
+      while (state.listen === listen) {
+        if (!listen.queue.length) {
+          if (listen.finished) break;
+          await new Promise((resolve) => { listen.wake = resolve; });
+          listen.wake = null;
+          continue;
+        }
+        const ok = await speakInto(listen, listen.queue.shift());
+        if (!ok) return;
+      }
+      listen.streamDone = true;
+      if (state.listen === listen && !player.active) stopListening();
+    } catch (error) {
+      if (error.name !== "AbortError") toast(`Speech stopped: ${error.message}`, "error");
+      stopListening();
+    }
+  }
+
   async function listenToSummary() {
     if (state.listen) return stopListening();
     const summary = state.sections.find((s) => s.key === "summary");
@@ -712,6 +783,19 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     state.listen = listen;
     setListenButton(true);
     try {
+      const ok = await speakInto(listen, text);
+      if (!ok) return;
+      listen.streamDone = true;
+      if (state.listen === listen && !player.active) stopListening();
+    } catch (error) {
+      if (error.name !== "AbortError") toast(`Speech stopped: ${error.message}`, "error");
+      stopListening();
+    }
+  }
+
+  // Streams one text through /v1/tts/stream into the player. False when speech had to stop.
+  async function speakInto(listen, text) {
+    {
       const response = await api("/v1/tts/stream", {
         method: "POST",
         body: JSON.stringify({ text, format: "pcm" }),
@@ -720,12 +804,12 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
       if (!response.ok) {
         toast(await errorText(response, `Speech failed (HTTP ${response.status}).`), "error");
         stopListening();
-        return;
+        return false;
       }
       if (!player.running) {
         toast("Your browser is blocking sound on this page. Check the tab's sound settings.", "error");
         stopListening();
-        return;
+        return false;
       }
       const rate = Number(response.headers.get("X-Sample-Rate")) || state.config?.sample_rate || 24000;
       const bytes = new OA.PcmByteStream();
@@ -751,13 +835,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
         if (batched >= rate / 5) flush();
       }
       flush();
-      listen.streamDone = true;
-      if (state.listen === listen && !player.active) stopListening();
-    } catch (error) {
-      if (error.name !== "AbortError") {
-        toast(`Speech stopped: ${error.message}`, "error");
-        stopListening();
-      }
+      return state.listen === listen;
     }
   }
 
@@ -854,7 +932,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
       .join("");
     $("diagram-legend").querySelectorAll("li").forEach((li, i) => { li.dataset.family = window.OADiagram.KINDS[kinds[i]].family; });
     const by = diagram.llm === "extractive" || diagram.source === "heuristic" ? "found by keyword rules" : `drawn by ${escapeHtml(diagram.model || diagram.llm || "the model")}`;
-    $("diagram-meta").innerHTML = `${model.nodes.length} components · ${model.edges.length} connections · ${by}${diagram.ms != null ? ` in ${formatSeconds(diagram.ms)}` : ""}${diagram.source ? ` · source: ${escapeHtml(diagram.source)}` : ""}
+    $("diagram-meta").innerHTML = `${model.nodes.length} components · ${model.edges.length} connections · ${by}${diagram.source ? ` · source: ${escapeHtml(diagram.source)}` : ""}
       <br><span class="diagram-hint">Click a component for details. Drag to pan; ${$("diagram-host").dataset.direction === "down" ? "Ctrl+scroll" : "scroll"} or use the buttons to zoom.</span>`;
     const warnings = diagram.warnings || [];
     $("diagram-warnings").hidden = !warnings.length;
@@ -1087,7 +1165,16 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     box.closest("li").classList.toggle("done", box.checked);
   });
 
-  $("regen-btn").addEventListener("click", () => streamBriefing(true));
+  $("regen-btn").addEventListener("click", () => {
+    if (speakSummaryEnabled()) player.unlock();
+    streamBriefing(true);
+  });
+  const speakToggle = $("speak-summary");
+  speakToggle.checked = speakSummaryEnabled();
+  speakToggle.addEventListener("change", () => {
+    localStorage.setItem(SPEAK_SUMMARY_KEY, speakToggle.checked ? "on" : "off");
+    if (!speakToggle.checked && state.listen?.live) stopListening();
+  });
   $("copy-md-btn").addEventListener("click", async () => {
     toast((await OA.copyText(briefingMarkdown())) ? "Briefing copied as Markdown" : "Copy failed; use Download instead", "");
   });

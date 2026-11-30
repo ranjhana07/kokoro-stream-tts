@@ -9,6 +9,7 @@ condensed into notes, part by part (map), and the sections are written from the 
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import threading
 import time
@@ -845,11 +846,156 @@ def condense(
 # --------------------------------------------------------------------------- briefing runs
 
 
+@dataclass
+class _SectionContext:
+    """What every section of one briefing run shares. Sections may run on several threads."""
+
+    writer: "BriefingWriter"
+    project_id: str
+    llm: ChatLLM | None
+    text: str
+    title: str
+    headings: list[str]
+    budget: int
+    map_reduce: bool
+    cancel: threading.Event
+    usage: list[dict[str, Any]]
+    notes: str | None = None
+    degraded: bool = False
+    _index: Any = None
+
+    def __post_init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def index(self) -> Any:
+        with self._lock:
+            if self._index is None:
+                self._index = self.writer.store.index(self.project_id)
+            return self._index
+
+
+_DONE = object()
+
+
 class BriefingWriter:
-    def __init__(self, store: ProjectStore, llm_getter: Callable[[], ChatLLM | None], map_concurrency: int = 2) -> None:
+    def __init__(
+        self,
+        store: ProjectStore,
+        llm_getter: Callable[[], ChatLLM | None],
+        map_concurrency: int = 2,
+        section_concurrency: int = 3,
+    ) -> None:
         self.store = store
         self._llm_getter = llm_getter
         self.map_concurrency = map_concurrency
+        # Sections written at once after the summary. Ollama serves OLLAMA_NUM_PARALLEL
+        # requests side by side, so three sections take little longer than one.
+        self.section_concurrency = section_concurrency
+
+    def _parallel_sections(self, sections: tuple[Section, ...] | list[Section], ctx: _SectionContext, workers: int) -> Iterator[dict[str, Any]]:
+        """Write several sections at once; their events arrive interleaved, each tagged with its key."""
+        events: queue.Queue[Any] = queue.Queue()
+
+        def work(section: Section) -> None:
+            try:
+                for event in self._section_events(section, ctx):
+                    if ctx.cancel.is_set():
+                        break
+                    events.put(event)
+            except BaseException as error:  # handed to the reader, which re-raises it
+                events.put(error)
+            finally:
+                events.put(_DONE)
+
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="briefing-section")
+        try:
+            for section in sections:
+                pool.submit(work, section)
+            remaining = len(sections)
+            while remaining:
+                item = events.get()
+                if item is _DONE:
+                    remaining -= 1
+                elif isinstance(item, BaseException):
+                    raise item
+                else:
+                    yield item
+        finally:
+            ctx.cancel.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def _section_events(self, section: Section, ctx: _SectionContext) -> Iterator[dict[str, Any]]:
+        """Stream one section: its start, its tokens and its finished text."""
+        section_started = time.perf_counter()
+        yield {"type": "section", "key": section.key, "title": section.title}
+        produced = ""
+        llm = ctx.llm
+        if llm is not None:
+            cleaner = LineCleaner(section)
+            try:
+                if not ctx.map_reduce:
+                    user = section_prompt(ctx.title, ctx.text, section)
+                elif ctx.notes is None:
+                    user = section_prompt(ctx.title, split_for_map(ctx.text, ctx.budget)[0], section, FIRST_PART)
+                else:
+                    source = focused_source(ctx.notes, ctx.index(), section, ctx.budget)
+                    user = section_prompt(ctx.title, source, section, NOTES_AND_EXCERPTS)
+                stream = llm.stream(BRIEFING_SYSTEM, user, max_tokens=section.max_tokens, cancel=ctx.cancel)
+                gate = LineGate() if section.is_list else None
+                for delta in stream:
+                    piece = cleaner.push(delta)
+                    if gate is not None:
+                        piece = gate.push(piece)
+                    if piece:
+                        yield {"type": "token", "key": section.key, "text": piece}
+                    looping = gate.repeated if gate is not None else ("\n" in delta and is_looping(cleaner.text))
+                    if looping:
+                        # Stop the model: closing the stream ends the request, so Ollama stops
+                        # generating. Repeats never reach the page or the stored text.
+                        logger.warning("section %s started repeating itself; stopped it", section.key)
+                        close = getattr(stream, "close", None)
+                        if close:
+                            close()
+                        break
+                tail = cleaner.finish()
+                if gate is not None:
+                    tail = gate.push(tail) + gate.finish()
+                if tail:
+                    yield {"type": "token", "key": section.key, "text": tail}
+                produced = cleaner.text
+                ctx.usage.append({"key": section.key, **getattr(llm, "last_usage", {})})
+            except Exception as error:
+                ctx.degraded = True
+                # Text held back at a line start still belongs to the section.
+                tail = cleaner.finish()
+                if tail:
+                    yield {"type": "token", "key": section.key, "text": tail}
+                produced = cleaner.text
+                if isinstance(error, LLMUnavailable) and not produced:
+                    yield {"type": "notice", "message": f"The language model is unavailable ({error}), so the rest of this briefing quotes the document directly."}
+                    ctx.llm = llm = None
+                else:
+                    logger.warning("briefing section %s failed: %s", section.key, error)
+                    yield {"type": "error", "key": section.key, "message": f"{type(error).__name__}: {error}"}
+                    if isinstance(error, LLMUnavailable):
+                        ctx.llm = llm = None
+        if llm is None and not produced:
+            produced = extractive_section(section, ctx.text, ctx.index(), ctx.headings)
+            for piece in word_chunks(produced):
+                yield {"type": "token", "key": section.key, "text": piece}
+        final = finalize_section_text(produced, section.key)
+        if final == NOT_COVERED and produced.strip() and is_hollow(produced):
+            # The model wrote only repeats or empty titles ("Platform Engineering:" over and
+            # over): nothing usable, but that is the model failing, not the document lacking
+            # the topic. Quote the document's most relevant passages instead.
+            fallback = finalize_section_text(extractive_section(section, ctx.text, ctx.index(), ctx.headings), section.key)
+            if fallback != NOT_COVERED:
+                logger.warning("section %s had no usable model text; quoting the document", section.key)
+                final = fallback
+        if not produced.strip():
+            yield {"type": "token", "key": section.key, "text": final}
+        ms = round((time.perf_counter() - section_started) * 1000, 1)
+        yield {"type": "section_done", "key": section.key, "ms": ms, "text": final}
 
     def run(self, project_id: str, refresh: bool = False) -> Iterator[dict[str, Any]]:
         meta = self.store.meta(project_id)
@@ -879,7 +1025,8 @@ class BriefingWriter:
         started = time.perf_counter()
         first_token_ms = None
         timings: dict[str, float] = {}
-        yield self._start_event(cached.get("llm", "extractive"), cached.get("model", "extractive"))
+        # cached: the page speaks the summary only for a freshly written briefing.
+        yield {**self._start_event(cached.get("llm", "extractive"), cached.get("model", "extractive")), "cached": True}
         for section in SECTIONS:
             section_started = time.perf_counter()
             # Cleaned again on replay, so briefings stored before a cleanup fix read correctly.
@@ -943,106 +1090,53 @@ class BriefingWriter:
             elif map_reduce:
                 pages = meta.get("pages") or estimate_pages(meta.get("words") or len(text.split()))
                 yield {"type": "notice", "message": long_document_message(pages)}
-            for section in SECTIONS:
-                if map_reduce and llm is not None and notes is None and section.key != "summary":
-                    # The summary has streamed from the document's first part; now condense the
-                    # whole document for the other sections.
-                    try:
-                        # Progress per part is logged, not shown: the page already said once
-                        # that a long document takes a moment, and the section list shows
-                        # which part of the briefing is being written.
-                        notes, map_stats = condense(
-                            llm, title, text, budget, self.map_concurrency, cancel, lambda message: logger.info("%s", message)
-                        )
-                        self.store.save(project_id, "notes", {"key": f"{llm.name}:{llm.model}:{budget}", "notes": notes})
-                        if map_stats.get("truncated"):
-                            yield {"type": "notice", "message": "The document is very long; the briefing covers the first part of the condensed notes."}
-                        index = self.store.index(project_id)
-                    except LLMUnavailable as error:
-                        yield {"type": "notice", "message": f"The language model is unavailable ({error}), so this briefing quotes the document directly."}
-                        llm, degraded = None, True
-                section_started = time.perf_counter()
-                yield {"type": "section", "key": section.key, "title": section.title}
-                produced = ""
-                if llm is not None:
-                    cleaner = LineCleaner(section)
-                    try:
-                        if not map_reduce:
-                            user = section_prompt(title, text, section)
-                        elif notes is None:
-                            user = section_prompt(title, split_for_map(text, budget)[0], section, FIRST_PART)
-                        else:
-                            source = focused_source(notes, index, section, budget)
-                            user = section_prompt(title, source, section, NOTES_AND_EXCERPTS)
-                        stream = llm.stream(BRIEFING_SYSTEM, user, max_tokens=section.max_tokens, cancel=cancel)
-                        gate = LineGate() if section.is_list else None
-                        for delta in stream:
-                            piece = cleaner.push(delta)
-                            if gate is not None:
-                                piece = gate.push(piece)
-                            if piece:
-                                if first_token_ms is None:
-                                    first_token_ms = elapsed()
-                                yield {"type": "token", "key": section.key, "text": piece}
-                            looping = gate.repeated if gate is not None else ("\n" in delta and is_looping(cleaner.text))
-                            if looping:
-                                # Stop the model: closing the stream ends the request, so Ollama
-                                # stops generating. Repeats never reach the page or the stored text.
-                                logger.warning("section %s started repeating itself; stopped it", section.key)
-                                close = getattr(stream, "close", None)
-                                if close:
-                                    close()
-                                break
-                        tail = cleaner.finish()
-                        if gate is not None:
-                            tail = gate.push(tail) + gate.finish()
-                        if tail:
-                            yield {"type": "token", "key": section.key, "text": tail}
-                        produced = cleaner.text
-                        usage.append({"key": section.key, **getattr(llm, "last_usage", {})})
-                    except Exception as error:
-                        degraded = True
-                        # Text held back at a line start still belongs to the section.
-                        tail = cleaner.finish()
-                        if tail:
-                            yield {"type": "token", "key": section.key, "text": tail}
-                        produced = cleaner.text
-                        if isinstance(error, LLMUnavailable) and not produced:
-                            yield {"type": "notice", "message": f"The language model is unavailable ({error}), so the rest of this briefing quotes the document directly."}
-                            llm = None
-                        else:
-                            logger.warning("briefing section %s failed: %s", section.key, error)
-                            yield {"type": "error", "key": section.key, "message": f"{type(error).__name__}: {error}"}
-                            if isinstance(error, LLMUnavailable):
-                                llm = None
-                if llm is None and not produced:
-                    if index is None:
-                        index = self.store.index(project_id)
-                    produced = extractive_section(section, text, index, headings)
-                    for piece in word_chunks(produced):
-                        if first_token_ms is None:
-                            first_token_ms = elapsed()
-                        yield {"type": "token", "key": section.key, "text": piece}
-                final = finalize_section_text(produced, section.key)
-                if final == NOT_COVERED and produced.strip() and is_hollow(produced):
-                    # The model wrote only repeats or empty titles ("Platform Engineering:" over and
-                    # over): nothing usable, but that is the model failing, not the document lacking
-                    # the topic. Quote the document's most relevant passages instead.
-                    if index is None:
-                        index = self.store.index(project_id)
-                    fallback = finalize_section_text(extractive_section(section, text, index, headings), section.key)
-                    if fallback != NOT_COVERED:
-                        logger.warning("section %s had no usable model text; quoting the document", section.key)
-                        final = fallback
-                if not produced.strip():
-                    if first_token_ms is None:
-                        first_token_ms = elapsed()
-                    yield {"type": "token", "key": section.key, "text": final}
-                sections_text[section.key] = final
-                timings[section.key] = round((time.perf_counter() - section_started) * 1000, 1)
-                yield {"type": "section_done", "key": section.key, "ms": timings[section.key], "text": final}
+            ctx = _SectionContext(
+                writer=self, project_id=project_id, llm=llm, text=text, title=title, headings=headings,
+                budget=budget, map_reduce=map_reduce, cancel=cancel, usage=usage,
+            )
+
+            def track(event: dict[str, Any]) -> dict[str, Any]:
+                nonlocal first_token_ms
+                if event["type"] == "token" and first_token_ms is None:
+                    first_token_ms = elapsed()
+                elif event["type"] == "section_done":
+                    sections_text[event["key"]] = event["text"]
+                    timings[event["key"]] = event["ms"]
+                return event
+
+            # 1. The summary first, on its own: it is what the reader sees (and hears) first.
+            summary, rest = SECTIONS[0], SECTIONS[1:]
+            for event in self._section_events(summary, ctx):
+                yield track(event)
+
+            # 2. A document too long to read in one go is condensed once for the other sections.
+            if map_reduce and ctx.llm is not None:
+                try:
+                    # Progress per part is logged, not shown: the page already said once that a
+                    # long document takes a moment.
+                    notes, map_stats = condense(
+                        ctx.llm, title, text, budget, self.map_concurrency, cancel, lambda message: logger.info("%s", message)
+                    )
+                    self.store.save(project_id, "notes", {"key": f"{ctx.llm.name}:{ctx.llm.model}:{budget}", "notes": notes})
+                    if map_stats.get("truncated"):
+                        yield {"type": "notice", "message": "The document is very long; the briefing covers the first part of the condensed notes."}
+                    ctx.notes = notes
+                except LLMUnavailable as error:
+                    yield {"type": "notice", "message": f"The language model is unavailable ({error}), so this briefing quotes the document directly."}
+                    ctx.llm, ctx.degraded = None, True
+
+            # 3. The other sections, several at once (Ollama serves parallel requests), each
+            #    streaming into the page as it is written.
+            workers = self.section_concurrency if ctx.llm is not None else 1
+            if workers <= 1:
+                for section in rest:
+                    for event in self._section_events(section, ctx):
+                        yield track(event)
+            else:
+                yield from (track(event) for event in self._parallel_sections(rest, ctx, workers))
+            degraded = ctx.degraded
         finally:
-            cancel.set()  # stops map workers if the client went away
+            cancel.set()  # stops map and section workers if the client went away
         metrics = {
             "type": "metrics",
             "first_token_ms": first_token_ms,

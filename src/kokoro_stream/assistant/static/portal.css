@@ -593,3 +593,6 @@ body[data-tab="diagram"] .quick-ask {
 ul.grouped > li { margin-bottom: 10px; }
 ul.grouped > li > ul { margin: 4px 0 0; padding-left: 20px; }
 ul.grouped > li > ul > li { margin-bottom: 2px; }
+
+/* "Speak summary": read the summary aloud while it is written. */
+.speak-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); padding: 0 4px; cursor: pointer; }

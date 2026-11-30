@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from dataclasses import replace
@@ -35,7 +36,10 @@ from kokoro_stream.service.limits import ReleasingIterator, StreamLimiter
 from kokoro_stream.service.metrics import Metrics
 from kokoro_stream.streaming.pipeline import StreamingSynthesizer
 
+logger = logging.getLogger(__name__)
+
 NDJSON = "application/x-ndjson"
+LLM_RECHECK_SECONDS = 15.0  # how often an app in offline mode looks for Ollama again
 PUBLIC_ENDPOINTS = frozenset({"assistant.index", "assistant.chat", "assistant.static"})
 MAX_HISTORY_CHARS = 4000
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -89,7 +93,9 @@ class ProjectsContext:
         # Diagrams may use a different, larger local model (see ASSISTANT_DIAGRAM_MODEL); None
         # means the same model as briefings.
         self.diagram_llm = diagram_llm
-        self.briefings = BriefingWriter(store, lambda: self.llm, settings.map_concurrency)
+        self.briefings = BriefingWriter(
+            store, lambda: self.llm, settings.map_concurrency, settings.section_concurrency
+        )
 
 
 def diagram_llm_for(generator_name: str, settings: AssistantSettings) -> ChatLLM | None:
@@ -100,7 +106,12 @@ def diagram_llm_for(generator_name: str, settings: AssistantSettings) -> ChatLLM
     if generator_name != "ollama" or not settings.diagram_model or settings.diagram_model == settings.ollama_model:
         return None
     return OllamaChat(
-        replace(settings, ollama_model=settings.diagram_model, ollama_keep_alive=settings.diagram_keep_alive)
+        replace(
+            settings,
+            ollama_model=settings.diagram_model,
+            ollama_keep_alive=settings.diagram_keep_alive,
+            ollama_num_ctx=settings.diagram_num_ctx,
+        )
     )
 
 
@@ -136,6 +147,32 @@ def register_assistant(
     blueprint = Blueprint(
         "assistant", __name__, static_folder="static", static_url_path="/assistant/static"
     )
+
+    # Started before Ollama was up (common right after Windows starts)? Keep looking, so the app
+    # switches from offline mode to the local model by itself instead of needing a restart.
+    can_recover = generator is None and chat_llm is None and settings.llm == "auto"
+    recheck_state = {"next": 0.0}
+    recheck_lock = threading.Lock()
+
+    @blueprint.before_request
+    def recheck_llm() -> None:
+        if not can_recover or pipeline.generator.name != "extractive":
+            return
+        now = time.monotonic()
+        with recheck_lock:
+            if now < recheck_state["next"]:
+                return
+            recheck_state["next"] = now + LLM_RECHECK_SECONDS
+        found = build_generator(settings)
+        if found.name == "extractive":
+            return
+        logger.info("found %s (%s); leaving offline mode", found.name, found.model)
+        pipeline.generator = found
+        projects.llm = chat_llm_for(found.name, settings)
+        projects.diagram_llm = diagram_llm_for(found.name, settings)
+        found_warm_up = getattr(found, "warm_up", None)
+        if callable(found_warm_up):
+            threading.Thread(target=found_warm_up, name="assistant-llm-warmup", daemon=True).start()
 
     @blueprint.errorhandler(AssistantRequestError)
     def bad_request(error: AssistantRequestError):
@@ -182,6 +219,7 @@ def register_assistant(
             upload_types=supported_upload_suffixes(),
             briefing_sections=list(SECTION_KEYS),
             project_llm=llm_info(),
+            offline_reason=getattr(pipeline.generator, "reason", "") if pipeline.generator.name == "extractive" else "",
         )
 
     def parse_turn() -> tuple[str, str, float, list[dict[str, str]]]:

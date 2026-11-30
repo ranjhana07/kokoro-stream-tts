@@ -87,8 +87,8 @@ def test_ollama_streams_the_answer_and_sends_grounded_messages(ollama):
     assert text == "Run make run to start it [1]."
     path, body = FakeOllama.requests[-1]
     assert path == "/api/chat"
-    assert body["model"] == DEFAULT_MODEL and body["stream"] is True and body["keep_alive"] == "30m"
-    assert body["options"]["num_ctx"] == 4096 and body["options"]["num_predict"] == 512
+    assert body["model"] == DEFAULT_MODEL and body["stream"] is True and body["keep_alive"] == "24h"
+    assert body["options"]["num_ctx"] == 10240 and body["options"]["num_predict"] == 512
     roles = [message["role"] for message in body["messages"]]
     assert roles == ["system", "user", "assistant", "user"]
     assert "onboarding assistant" in body["messages"][0]["content"]
@@ -130,7 +130,7 @@ def test_available_matches_tags_with_and_without_a_tag(ollama):
 def test_warm_up_preloads_the_model(ollama):
     OllamaGenerator(settings_for(ollama)).warm_up()
     path, body = FakeOllama.requests[-1]
-    assert path == "/api/generate" and body["model"] == DEFAULT_MODEL and body["keep_alive"] == "30m"
+    assert path == "/api/generate" and body["model"] == DEFAULT_MODEL and body["keep_alive"] == "24h"
 
 
 def test_auto_prefers_free_local_model_then_claude_then_offline(ollama, monkeypatch):
@@ -215,3 +215,30 @@ def test_diagrams_use_their_own_model_only_when_it_differs():
     assert diagram_llm_for("ollama", AssistantSettings(diagram_model="")) is None
     assert diagram_llm_for("claude", settings) is None
     assert AssistantSettings.from_env({"ASSISTANT_DIAGRAM_MODEL": "mistral"}).diagram_model == "mistral"
+
+
+def test_app_leaves_offline_mode_when_ollama_appears(tmp_path, monkeypatch):
+    from kokoro_stream.assistant import routes
+    from kokoro_stream.config import Settings
+    from kokoro_stream.engine.sine import SineEngine
+    from kokoro_stream.service.app import create_app
+
+    found = {"model": None}
+
+    def fake_build(settings):
+        if found["model"] is None:
+            return ExtractiveGenerator()
+        generator = ExtractiveGenerator()
+        generator.name, generator.model = "ollama", found["model"]
+        return generator
+
+    monkeypatch.setattr(routes, "build_generator", fake_build)
+    monkeypatch.setattr(routes, "LLM_RECHECK_SECONDS", 0.0)
+    settings = Settings(default_voice="sine_mid", output_dir=str(tmp_path), warmup=False)
+    app = create_app(settings, SineEngine(sample_rate=24000), assistant_settings=AssistantSettings(llm="auto", docs=()))
+    client = app.test_client()
+    assert client.get("/v1/assistant/config").json["llm"] == "extractive"
+    found["model"] = "qwen2.5:1.5b"  # Ollama finished starting
+    config = client.get("/v1/assistant/config").json
+    assert config["llm"] == "ollama" and config["model"] == "qwen2.5:1.5b"
+    assert config["project_llm"]["llm"] == "ollama"

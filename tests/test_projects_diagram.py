@@ -176,7 +176,7 @@ def test_default_context_condenses_a_ten_thousand_character_document(tmp_path):
     from kokoro_stream.assistant.config import AssistantSettings
     from kokoro_stream.assistant.diagram import diagram_answer_tokens, diagram_budget_chars
 
-    context = AssistantSettings().ollama_num_ctx
+    context = AssistantSettings().diagram_num_ctx
     llm = FakeLLM(context_tokens=context, json_answers=[GRAPH])
     assert diagram_budget_chars(llm) < 10_000 and 1024 <= diagram_answer_tokens(llm) <= 2500
     client = make_app(tmp_path, llm=llm).test_client()

@@ -68,34 +68,7 @@
       </form>
     </section>
 
-    <aside class="side" aria-label="Latency and knowledge base">
-      <section class="card">
-        <div class="card-head">
-          <h2>Latency, last answer</h2>
-          <span class="hint">ms since you asked</span>
-        </div>
-        <div class="waterfall" id="waterfall">
-          <p class="muted">Ask a question to see where the time goes.</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h2>Recent answers</h2>
-          <span class="hint" id="turn-count"></span>
-        </div>
-        <figure class="trend" id="trend">
-          <figcaption>First audio heard, in ms <span class="hint" id="trend-count"></span></figcaption>
-          <div id="trend-chart"><p class="muted">No answers heard in a browser yet.</p></div>
-          <p class="trend-summary" id="trend-summary"></p>
-        </figure>
-        <table class="stats" id="stats">
-          <thead><tr><th scope="col">Stage</th><th scope="col">p50</th><th scope="col">p95</th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <p class="footnote">Raw numbers are on <a href="/metrics" target="_blank" rel="noopener">/metrics</a> for Prometheus.</p>
-      </section>
-
+    <aside class="side" aria-label="Knowledge base">
       <section class="card">
         <div class="card-head">
           <h2>Knowledge base</h2>

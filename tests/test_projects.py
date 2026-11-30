@@ -264,7 +264,11 @@ def test_briefing_stream_contract_and_cache(tmp_path):
     assert start["sections"][0] == {"key": "summary", "title": "In one minute"}
     assert (start["llm"], start["model"]) == ("ollama", "fake-model")
     order = [(event["type"], event.get("key")) for event in events if event["type"] in ("section", "section_done")]
-    assert order == [(kind, key) for key in SECTION_KEYS for kind in ("section", "section_done")]
+    # The summary streams first, alone; the other sections are written several at once, so
+    # their events interleave, but each starts before it finishes.
+    assert order[:2] == [("section", "summary"), ("section_done", "summary")]
+    assert sorted(order[2:]) == sorted((kind, key) for key in SECTION_KEYS[1:] for kind in ("section", "section_done"))
+    assert all(order.index(("section", key)) < order.index(("section_done", key)) for key in SECTION_KEYS)
     texts = collect(events)
     done = {event["key"]: event for event in events if event["type"] == "section_done"}
     # Sections merged at the end (one entry per term, topic or name) may differ from the stream;
