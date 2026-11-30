@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -83,13 +85,28 @@ def run_ttfa_comparison(
     return rows
 
 
+SENTENCE_END = re.compile(r"([.!?])(\s+|$)")
+
+
+def unique_text(text: str, number: int) -> str:
+    """The same prompt with the stream's number in every sentence, so no chunk can come from a cache
+    of another stream: a server with its chunk cache on still synthesizes every chunk."""
+    return SENTENCE_END.sub(lambda match: f", {number}{match.group(1)}{match.group(2)}", text)
+
+
 def run_concurrency(
-    url: str, text: str, prompt_name: str, stream_counts: list[int], rounds: int, voice: str | None
+    url: str, text: str, prompt_name: str, stream_counts: list[int], rounds: int, voice: str | None,
+    unique: bool = False,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    numbers = itertools.count(1)
     for streams in stream_counts:
         for round_index in range(rounds):
-            samples = run_streams(lambda: stream_speech(url, text, voice, timeout=900), streams)
+            def one_stream() -> Any:
+                body = unique_text(text, next(numbers)) if unique else text
+                return stream_speech(url, body, voice, timeout=900)
+
+            samples = run_streams(one_stream, streams)
             for index, sample in enumerate(samples):
                 rows.append(
                     {

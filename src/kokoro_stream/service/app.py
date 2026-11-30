@@ -136,6 +136,8 @@ def create_app(
             engine=type(engine).__name__,
             device=getattr(engine, "device", "cpu"),
             sample_rate=engine.sample_rate,
+            # Chunks that ran on the CPU because the GPU was out of memory (0 = all on the GPU).
+            cpu_overflow_chunks=getattr(engine, "cpu_overflow_runs", 0),
         )
 
     @app.get("/v1/voices")

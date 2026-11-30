@@ -3,9 +3,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Sequence
+
+import requests
 
 from kokoro_stream.bench import hostinfo
 from kokoro_stream.bench.results import write_results
@@ -22,6 +25,7 @@ from kokoro_stream.config import Settings
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kokoro-bench", description="Measure time to first audio and concurrency")
     parser.add_argument("--scenario", choices=["ttfa", "concurrency"], required=True)
+    parser.add_argument("--url", help="measure an already running server (e.g. http://127.0.0.1:8000) instead of starting one")
     parser.add_argument("--name", required=True, help="result file name without extension")
     parser.add_argument("--out-dir", type=Path, default=Path("benchmarks/results"))
     parser.add_argument("--prompts-dir", type=Path, default=Path("benchmarks/prompts"))
@@ -41,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-chunk-chars", type=int)
     parser.add_argument("--no-trim", action="store_true")
     parser.add_argument("--no-head-first", action="store_true", help="start lookahead chunks together with the first chunk")
+    parser.add_argument("--unique-text", action="store_true", help="concurrency: give every stream different text, so a server-side chunk cache cannot serve it")
     parser.add_argument("--cache", action="store_true", help="keep the chunk cache on, repeated prompts then measure cache hits")
     parser.add_argument("--high-priority", action="store_true", help="raise the process priority on a busy host")
     return parser
@@ -87,24 +92,83 @@ def main(argv: Sequence[str] | None = None) -> int:
     priority_raised = hostinfo.raise_priority() if args.high_priority else False
     names = [name.strip() for name in args.prompts.split(",") if name.strip()]
     prompts = load_prompts(args.prompts_dir, names)
-    with running_service(settings) as url:
+    def run(url: str) -> tuple[list[dict], dict]:
         if args.scenario == "ttfa":
             modes = tuple(mode.strip() for mode in args.modes.split(",") if mode.strip())
             rows = run_ttfa_comparison(url, prompts, args.repetitions, args.voice, modes)
-            summary = summarize_ttfa(rows)
-        else:
-            counts = [int(value) for value in args.streams.split(",")]
-            prompt_name = names[0]
-            rows = run_concurrency(url, prompts[prompt_name], prompt_name, counts, args.rounds, args.voice)
-            summary = summarize_concurrency(rows)
+            return rows, summarize_ttfa(rows)
+        counts = [int(value) for value in args.streams.split(",")]
+        prompt_name = names[0]
+        rows = run_concurrency(url, prompts[prompt_name], prompt_name, counts, args.rounds, args.voice, args.unique_text)
+        return rows, summarize_concurrency(rows)
+
+    if args.url:
+        # Measure the server that is already running (its GPU, its /metrics), instead of
+        # loading a second copy of the model in this process.
+        url = args.url.rstrip("/")
+        before = scrape_ttfa(url)
+        rows, summary = run(url)
+        after = scrape_ttfa(url)
+        if before and after and after[1] > before[1]:
+            summary["server_metrics"] = {
+                "streams": int(after[1] - before[1]),
+                "ttfa_mean_ms": round((after[0] - before[0]) / (after[1] - before[1]) * 1000, 1),
+            }
+        recorded_settings = {"external_url": url, "server": server_info(url)}
+    else:
+        with running_service(settings) as url:
+            rows, summary = run(url)
+        recorded_settings = dataclasses.asdict(settings)
     arguments = {key: str(value) for key, value in vars(args).items()}
     arguments["priority_raised"] = str(priority_raised)
-    json_path, csv_path = write_results(
-        args.out_dir, args.name, rows, summary, dataclasses.asdict(settings), arguments
-    )
-    print(json.dumps(summary, indent=2))
+    json_path, csv_path = write_results(args.out_dir, args.name, rows, summary, recorded_settings, arguments)
+    if args.scenario == "concurrency":
+        print_concurrency(summary)
+    else:
+        print(json.dumps(summary, indent=2))
     print(f"wrote {json_path} and {csv_path}", file=sys.stderr)
     return 0
+
+
+TTFA_METRIC = re.compile(r"^tts_time_to_first_audio_seconds_(sum|count) ([0-9.eE+-]+)$", re.MULTILINE)
+
+
+def scrape_ttfa(url: str) -> tuple[float, float] | None:
+    """(sum, count) of the server's time-to-first-audio histogram, or None if unreadable."""
+    try:
+        found = dict(TTFA_METRIC.findall(requests.get(f"{url}/metrics", timeout=10).text))
+        return float(found["sum"]), float(found["count"])
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
+def server_info(url: str) -> dict:
+    try:
+        return requests.get(f"{url}/healthz", timeout=10).json()
+    except (requests.RequestException, ValueError):
+        return {}
+
+
+def print_concurrency(summary: dict) -> None:
+    def ms(value: float) -> str:
+        return f"{value:.0f} ms"
+
+    print("| concurrent streams | errors | first audio p50 | first audio p95 | first audio max | real-time factor (mean) |")
+    print("|---:|---:|---:|---:|---:|---:|")
+    for streams, stats in summary.items():
+        if not streams.isdigit():
+            continue
+        print(
+            f"| {streams} | {stats['errors']}/{stats['streams']} | {ms(stats['ttfa_p50_ms'])} | {ms(stats['ttfa_p95_ms'])} | "
+            f"{ms(stats['ttfa_max_ms'])} | {stats['rtf_mean']:.2f} |"
+        )
+    server = summary.get("server_metrics")
+    if server:
+        print(
+            f"\n/metrics check: the server recorded {server['streams']} streams, mean time to first audio "
+            f"{server['ttfa_mean_ms']:.0f} ms (tts_time_to_first_audio_seconds)."
+        )
+    print("Real-time factor = synthesis time / audio length; below 1.00 means audio is made faster than it plays.")
 
 
 if __name__ == "__main__":
