@@ -9,6 +9,9 @@ Every JSON file contains the host description (CPU model, logical cores, OS, Pyt
 | `ttfa-full-vs-stream.*` | time to first audio of `POST /v1/tts` against `POST /v1/tts/stream`, three prompts, three repetitions |
 | `concurrency-medium.*` | 1, 5, 10 and 25 streams started together, medium prompt |
 | `ablation-*.*` | streaming only, medium prompt, five repetitions, one setting changed at a time |
+| `tts-25-streams.*` | 25 speech streams at once on the GPU, different text per stream; readable report in [`tts-25-streams.md`](results/tts-25-streams.md). Run with `.	ts-25.ps1` |
+| `tts-25-gpu-*.*` | the same test with 1, 2 and 3 GPU slots (`KOKORO_GPU_CONCURRENCY`) |
+| `assistant-25-streams.*` | 25 voice questions at once about `sample-project.md`, end to end (search, LLM, speech). Run with `.ench-25.ps1` |
 
 Render any of them as markdown:
 
