@@ -93,7 +93,9 @@ class ProjectsContext:
         # Diagrams may use a different, larger local model (see ASSISTANT_DIAGRAM_MODEL); None
         # means the same model as briefings.
         self.diagram_llm = diagram_llm
-        self.briefings = BriefingWriter(store, lambda: self.llm, settings.map_concurrency)
+        self.briefings = BriefingWriter(
+            store, lambda: self.llm, settings.map_concurrency, settings.section_concurrency
+        )
 
 
 def diagram_llm_for(generator_name: str, settings: AssistantSettings) -> ChatLLM | None:
@@ -104,7 +106,12 @@ def diagram_llm_for(generator_name: str, settings: AssistantSettings) -> ChatLLM
     if generator_name != "ollama" or not settings.diagram_model or settings.diagram_model == settings.ollama_model:
         return None
     return OllamaChat(
-        replace(settings, ollama_model=settings.diagram_model, ollama_keep_alive=settings.diagram_keep_alive)
+        replace(
+            settings,
+            ollama_model=settings.diagram_model,
+            ollama_keep_alive=settings.diagram_keep_alive,
+            ollama_num_ctx=settings.diagram_num_ctx,
+        )
     )
 
 

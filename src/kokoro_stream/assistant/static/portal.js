@@ -4,7 +4,7 @@
 // diagram and a project-scoped voice chat. Hash routes: #/, #/analyze, #/project/<id>[/diagram|/ask].
 (function () {
   const OA = window.OA;
-  const { api, errorText, readNdjson, escapeHtml, formatSeconds, player, announce } = OA;
+  const { api, errorText, readNdjson, escapeHtml, player, announce } = OA;
   const $ = (id) => document.getElementById(id);
 
   // A clearly fictional document for demos ("Try a sample").
@@ -497,7 +497,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     if (!card) return;
     const st = sectionState(section);
     card.dataset.state = st;
-    const label = st === "done" && section.ms != null ? formatSeconds(section.ms) : STATE_LABELS[st];
+    const label = STATE_LABELS[st];
     card.querySelector(".sec-state").textContent = label;
     const body = card.querySelector(".sec-body");
     if (section.text) body.innerHTML = renderRich(section.key, section.text);
@@ -521,10 +521,9 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
     bar.hidden = false;
     bar.querySelector(".bar span").style.width = `${(done / total) * 100}%`;
     const streaming = Boolean(state.briefingController);
-    const m = state.briefingMetrics;
+    // Timings go to /metrics, not to the reader.
     let text;
     if (streaming) text = `Writing the briefing · ${done} of ${total} sections`;
-    else if (m) text = `Briefing ready · first words in ${formatSeconds(m.first_token_ms)} · all sections in ${formatSeconds(m.total_ms)}${m.map_reduce ? " · long document, read in parts" : ""}`;
     else text = done === total ? "Briefing ready" : `${done} of ${total} sections`;
     bar.querySelector(".progress-text").textContent = text;
     bar.classList.toggle("running", streaming);
@@ -933,7 +932,7 @@ Priya (tech lead) for architecture questions, Tomasz for anything Kafka or inges
       .join("");
     $("diagram-legend").querySelectorAll("li").forEach((li, i) => { li.dataset.family = window.OADiagram.KINDS[kinds[i]].family; });
     const by = diagram.llm === "extractive" || diagram.source === "heuristic" ? "found by keyword rules" : `drawn by ${escapeHtml(diagram.model || diagram.llm || "the model")}`;
-    $("diagram-meta").innerHTML = `${model.nodes.length} components · ${model.edges.length} connections · ${by}${diagram.ms != null ? ` in ${formatSeconds(diagram.ms)}` : ""}${diagram.source ? ` · source: ${escapeHtml(diagram.source)}` : ""}
+    $("diagram-meta").innerHTML = `${model.nodes.length} components · ${model.edges.length} connections · ${by}${diagram.source ? ` · source: ${escapeHtml(diagram.source)}` : ""}
       <br><span class="diagram-hint">Click a component for details. Drag to pan; ${$("diagram-host").dataset.direction === "down" ? "Ctrl+scroll" : "scroll"} or use the buttons to zoom.</span>`;
     const warnings = diagram.warnings || [];
     $("diagram-warnings").hidden = !warnings.length;

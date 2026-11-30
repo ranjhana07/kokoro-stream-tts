@@ -39,13 +39,16 @@ class AssistantSettings:
     # Local, free: any model pulled into Ollama. Runs on the GPU when there is one.
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:1.5b"
-    ollama_keep_alive: str = "30m"
+    # Kept loaded all day: a model reload costs seconds on the first question after a pause.
+    ollama_keep_alive: str = "24h"
     # Architecture diagrams need a model that can produce a connected graph; empty = ollama_model.
     diagram_model: str = "llama3.2"
     diagram_keep_alive: str = "1m"
-    # Prompts measured at 400-1,400 tokens plus a short answer; 4096 leaves room and halves the
-    # KV-cache VRAM of 8192, which matters when the LLM shares a 6 GB GPU with Kokoro.
-    ollama_num_ctx: int = 4096
+    # 10240 (about 31k characters, 8 pages) sends a 5-6 page document to the model in one piece,
+    # skipping the condensing pass that took 15 s on a 5-page document at 4096. qwen2.5:1.5b
+    # loads in 1.8 GB of VRAM at 10240. The diagram model keeps diagram_num_ctx.
+    ollama_num_ctx: int = 10240
+    diagram_num_ctx: int = 4096
     # Hosted, billed per token: used when ASSISTANT_LLM=claude, or by auto when Ollama is absent.
     model: str = "claude-opus-5-5"
     effort: str = "low"
@@ -72,6 +75,8 @@ class AssistantSettings:
     max_doc_chars: int = 400_000
     max_projects: int = 200
     map_concurrency: int = 2
+    # Briefing sections written at once after the summary; keep at or below OLLAMA_NUM_PARALLEL.
+    section_concurrency: int = 3
 
     def validate(self) -> "AssistantSettings":
         if self.llm not in LLM_CHOICES:
@@ -108,6 +113,8 @@ class AssistantSettings:
             raise ValueError("ASSISTANT_MAX_PROJECTS must be at least 1")
         if not 1 <= self.map_concurrency <= 16:
             raise ValueError("ASSISTANT_MAP_CONCURRENCY must be between 1 and 16")
+        if not 1 <= self.section_concurrency <= 16:
+            raise ValueError("ASSISTANT_SECTION_CONCURRENCY must be between 1 and 16")
         return self
 
     @classmethod
@@ -152,4 +159,5 @@ class AssistantSettings:
             max_doc_chars=_read_int(env, "ASSISTANT_MAX_DOC_CHARS", defaults.max_doc_chars),
             max_projects=_read_int(env, "ASSISTANT_MAX_PROJECTS", defaults.max_projects),
             map_concurrency=_read_int(env, "ASSISTANT_MAP_CONCURRENCY", defaults.map_concurrency),
+            section_concurrency=_read_int(env, "ASSISTANT_SECTION_CONCURRENCY", defaults.section_concurrency),
         ).validate()

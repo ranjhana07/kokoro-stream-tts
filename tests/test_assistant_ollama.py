@@ -87,8 +87,8 @@ def test_ollama_streams_the_answer_and_sends_grounded_messages(ollama):
     assert text == "Run make run to start it [1]."
     path, body = FakeOllama.requests[-1]
     assert path == "/api/chat"
-    assert body["model"] == DEFAULT_MODEL and body["stream"] is True and body["keep_alive"] == "30m"
-    assert body["options"]["num_ctx"] == 4096 and body["options"]["num_predict"] == 512
+    assert body["model"] == DEFAULT_MODEL and body["stream"] is True and body["keep_alive"] == "24h"
+    assert body["options"]["num_ctx"] == 10240 and body["options"]["num_predict"] == 512
     roles = [message["role"] for message in body["messages"]]
     assert roles == ["system", "user", "assistant", "user"]
     assert "onboarding assistant" in body["messages"][0]["content"]
@@ -130,7 +130,7 @@ def test_available_matches_tags_with_and_without_a_tag(ollama):
 def test_warm_up_preloads_the_model(ollama):
     OllamaGenerator(settings_for(ollama)).warm_up()
     path, body = FakeOllama.requests[-1]
-    assert path == "/api/generate" and body["model"] == DEFAULT_MODEL and body["keep_alive"] == "30m"
+    assert path == "/api/generate" and body["model"] == DEFAULT_MODEL and body["keep_alive"] == "24h"
 
 
 def test_auto_prefers_free_local_model_then_claude_then_offline(ollama, monkeypatch):
