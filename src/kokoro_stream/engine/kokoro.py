@@ -110,8 +110,10 @@ class KokoroEngine:
         phonemizer: Phonemizer | None = None,
         phonemizer_preference: str = "auto",
         gpu_mem_mb: int = 2048,
+        gpu_concurrency: int = 2,
     ) -> None:
         self._gpu_mem_mb = gpu_mem_mb
+        self._gpu_concurrency = max(1, gpu_concurrency)
         self._cpu_overflow: Any = None
         self._overflow_lock = threading.Lock()
         self.cpu_overflow_runs = 0
@@ -192,8 +194,16 @@ class KokoroEngine:
         # load, so the requested list is not proof that the GPU is in use.
         self.active_providers = list(self._session.get_providers())
         self.device = DEVICES.get(self.active_providers[0], self.active_providers[0])
-        # DirectML sessions do not support concurrent run() calls; CUDA and CPU sessions do.
-        self._run_lock = threading.Lock() if self.device == "directml" else contextlib.nullcontext()
+        # DirectML sessions do not support concurrent run() calls. On CUDA, every concurrent run
+        # needs its own activations inside the capped arena: past a few at once the arena runs
+        # out and chunks spill to the much slower CPU session. One GPU executes them one after
+        # another anyway, so a few slots keep it busy and let the rest queue briefly instead.
+        if self.device == "directml":
+            self._run_lock = threading.Lock()
+        elif self.device == "cuda":
+            self._run_lock = threading.BoundedSemaphore(self._gpu_concurrency)
+        else:
+            self._run_lock = contextlib.nullcontext()
         input_names = {entry.name for entry in self._session.get_inputs()}
         self._token_input = "tokens" if "tokens" in input_names else "input_ids"
 

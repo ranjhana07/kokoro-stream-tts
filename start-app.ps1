@@ -1,4 +1,4 @@
-# Start the onboarding portal website (Kokoro voice on the GPU).
+# Start the onboarding portal website (Kokoro voice on the GPU, next to Qwen and Llama in Ollama).
 # Usage (PowerShell, from the project folder):  .\start-app.ps1   then open http://localhost:8000
 # Start Ollama first (.\start-ollama.ps1) for model-written answers; if it starts later, the app
 # notices within 15 seconds and switches from offline mode by itself.
@@ -15,12 +15,15 @@ if (-not (Test-Path $python)) {
 }
 
 # Defaults for this machine; anything already set in the environment wins.
+# The GPU runs the models: Qwen and Llama (in Ollama) and the Kokoro voice. Text processing,
+# phonemizing and search stay on the CPU.
 $defaults = @{
-    KOKORO_ENGINE      = "kokoro"
-    KOKORO_PHONEMIZER  = "espeak"
-    KOKORO_MODEL_PATH  = "models/kokoro-v1.0.onnx"
-    KOKORO_VOICES_PATH = "models/voices-v1.0.bin"
-    KOKORO_VOCAB_PATH  = "models/config.json"
+    KOKORO_ENGINE           = "kokoro"
+    KOKORO_PROVIDERS        = "auto"
+    KOKORO_PHONEMIZER       = "espeak"
+    KOKORO_MODEL_PATH       = "models/kokoro-v1.0.onnx"
+    KOKORO_VOICES_PATH      = "models/voices-v1.0.bin"
+    KOKORO_VOCAB_PATH       = "models/config.json"
 }
 foreach ($name in $defaults.Keys) {
     if (-not [Environment]::GetEnvironmentVariable($name)) { Set-Item -Path "env:$name" -Value $defaults[$name] }

@@ -38,6 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--engine", choices=["kokoro", "sine"], default="kokoro")
     parser.add_argument("--model-dir", type=Path, default=Path("models"))
     parser.add_argument("--model-file", default="kokoro-v1.0.onnx")
+    parser.add_argument("--providers", help="KOKORO_PROVIDERS for the in-process server, e.g. cpu or cuda")
+    parser.add_argument("--gpu-concurrency", type=int, help="Kokoro runs on the GPU at once (KOKORO_GPU_CONCURRENCY)")
     parser.add_argument("--intra-op-threads", type=int)
     parser.add_argument("--workers", type=int, help="prefetch pool threads")
     parser.add_argument("--depth", type=int, help="prefetch depth per stream")
@@ -58,11 +60,14 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
             "KOKORO_MODEL_PATH": str(args.model_dir / args.model_file),
             "KOKORO_VOICES_PATH": str(args.model_dir / "voices-v1.0.bin"),
             "KOKORO_VOCAB_PATH": str(args.model_dir / "config.json"),
+            **({"KOKORO_PROVIDERS": args.providers} if args.providers else {}),
         }
     )
     overrides: dict[str, object] = {"chunk_cache_mb": settings.chunk_cache_mb if args.cache else 0, "max_streams": 0}
     if args.intra_op_threads:
         overrides["intra_op_threads"] = args.intra_op_threads
+    if args.gpu_concurrency:
+        overrides["gpu_concurrency"] = args.gpu_concurrency
     if args.workers:
         overrides["prefetch_workers"] = args.workers
     if args.depth:
