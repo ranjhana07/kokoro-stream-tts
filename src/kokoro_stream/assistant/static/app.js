@@ -472,19 +472,6 @@
       view.notices.appendChild(node);
     }
 
-    // One compact line under the answer: "heard in X ms · LLM first token Y ms · done in Z s".
-    renderMeta(view, metrics, clientFirstAudio) {
-      const parts = [];
-      if (clientFirstAudio !== null) parts.push(`<span class="heard">heard in <strong>${formatMs(clientFirstAudio)}</strong></span>`);
-      else if (metrics.first_audio_ms != null) parts.push(`audio ready in ${formatMs(metrics.first_audio_ms)}, not played here`);
-      if (metrics.llm_first_token_ms != null) {
-        parts.push(`${metrics.llm === "extractive" ? "first words" : "LLM first token"} ${formatMs(metrics.llm_first_token_ms)}`);
-      }
-      parts.push(`done in ${formatSeconds(metrics.total_ms)}`);
-      view.meta.innerHTML = parts.join(" · ");
-      view.meta.title = "Measured from the moment you asked. “Heard” is timed in this browser and includes the network.";
-    }
-
     async ask(question) {
       question = question.trim();
       if (!question || this.busy) return;
@@ -609,7 +596,7 @@
         this.keepAudio(view);
         this.updateSpeaking(view);
         if (metrics) {
-          this.renderMeta(view, metrics, clientFirstAudio);
+          // Timings are not shown to readers; "heard" is still reported for /metrics.
           this.options.onMetrics?.(metrics, clientFirstAudio);
           if (turnId && clientFirstAudio !== null) {
             await api("/v1/assistant/client-metrics", {
